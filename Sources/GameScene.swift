@@ -13,7 +13,6 @@ final class GameScene: SCNScene {
     private var wheelNodes: [SCNNode] = []
     private var lastTime: TimeInterval = 0
     var showNodes = false
-    var showStress = true
     var throttle: Float = 0
     var steering: Float = 0
     var alternateCamera = false
@@ -164,20 +163,24 @@ final class GameScene: SCNScene {
         let dt = lastTime == 0 ? 1.0 / 60.0 : Float(min(max(deltaTime - lastTime, 0), 1.0 / 20.0))
         lastTime = deltaTime
         physics.step(frameDelta: dt, throttle: throttle, steering: steering)
-        if let center = physics.nodes.first(where: { $0.group == .chassis }) {
-            body.position = SCNVector3(center.position.x, 0, center.position.z)
-        }
+        // Flexbody vertices are already in world-aligned vehicle coordinates; keep the parent at origin.
         bodyMesh.geometry = makeFlexbodyGeometry()
+        for (i, wheel) in wheelNodes.enumerated() where 60 + i < physics.nodes.count {
+            let p = physics.nodes[60 + i].position
+            wheel.position = SCNVector3(p.x, p.y, p.z)
+        }
         for (i, marker) in nodeMarkers.enumerated() where i < physics.nodes.count {
             let p = physics.nodes[i].position
             marker.position = SCNVector3(p.x, p.y, p.z)
         }
-        for (i, line) in beamLines.enumerated() where i < physics.beams.count {
-            let beam = physics.beams[i]
-            line.geometry = beam.broken ? nil : lineGeometry(from: physics.nodes[beam.a].position, to: physics.nodes[beam.b].position,
-                                                              color: UIColor(red: CGFloat(beam.stress), green: CGFloat(1 - beam.stress), blue: 0.08, alpha: 1))
+        if showNodes {
+            for (i, line) in beamLines.enumerated() where i < physics.beams.count {
+                let beam = physics.beams[i]
+                line.geometry = beam.broken ? nil : lineGeometry(from: physics.nodes[beam.a].position, to: physics.nodes[beam.b].position,
+                                                                  color: UIColor(red: CGFloat(beam.stress), green: CGFloat(1 - beam.stress), blue: 0.08, alpha: 1))
+            }
         }
-        debugRoot.isHidden = !(showNodes || showStress)
+        debugRoot.isHidden = !showNodes
     }
 
     private func lineGeometry(from a: SIMD3<Float>, to b: SIMD3<Float>, color: UIColor) -> SCNGeometry {
@@ -216,6 +219,10 @@ final class GameScene: SCNScene {
         lastTime = 0
         body.position = .zero
         bodyMesh.geometry = makeFlexbodyGeometry()
+        for (i, wheel) in wheelNodes.enumerated() where 60 + i < physics.nodes.count {
+            let p = physics.nodes[60 + i].position
+            wheel.position = SCNVector3(p.x,p.y,p.z)
+        }
         for (i, marker) in nodeMarkers.enumerated() where i < physics.nodes.count {
             let p = physics.nodes[i].position
             marker.position = SCNVector3(p.x,p.y,p.z)
