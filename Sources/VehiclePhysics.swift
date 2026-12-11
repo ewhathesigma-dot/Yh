@@ -99,11 +99,11 @@ final class VehiclePhysics {
                 guard length > 0.0001 else { continue }
                 let direction = delta / length
                 let relativeSpeed = simd_dot(nodes[beam.b].velocity - nodes[beam.a].velocity, direction)
-                let extension = length - beam.restLength
-                let force = direction * (beam.stiffness * extension + beam.damping * relativeSpeed)
+                let beamExtension = length - beam.restLength
+                let force = direction * (beam.stiffness * beamExtension + beam.damping * relativeSpeed)
                 forces[beam.a] += force
                 forces[beam.b] -= force
-                let strain = abs(extension) / max(beam.restLength, 0.001)
+                let strain = abs(beamExtension) / max(beam.restLength, 0.001)
                 beams[index].stress = min(1, strain / max(beam.breakStrain, 0.001))
                 if strain > beam.breakStrain {
                     beams[index].broken = true
@@ -114,7 +114,7 @@ final class VehiclePhysics {
                         detachedGroups.insert(beam.group)
                     }
                 } else if strain > beam.yieldStrain {
-                    let plasticStep = extension * 0.012
+                    let plasticStep = beamExtension * 0.012
                     beams[index].restLength += plasticStep
                     bentCentimeters += abs(plasticStep) * 100
                 }
