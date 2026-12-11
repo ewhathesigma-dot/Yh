@@ -19,6 +19,7 @@ final class GameScene: SCNScene {
     private var rimNodes: [SCNNode] = []
     private var bumperNodes: [PartGroup: SCNNode] = [:]
     private var doorPanels: [PartGroup: SCNNode] = [:]
+    private var bodyPanels: [PartGroup: SCNNode] = [:]
     private let wheelGroups: [PartGroup] = [.wheelFL, .wheelFR, .wheelRL, .wheelRR]
     private var bumperNodes: [PartGroup: SCNNode] = [:]
     private var lastTime: TimeInterval = 0
@@ -157,6 +158,20 @@ final class GameScene: SCNScene {
         cabinNode.position = SCNVector3(0, 1.62, 0.15)
         cabinNode.castsShadow = true
         body.addChildNode(cabinNode)
+
+        let hoodGeometry = SCNBox(width: 1.68, height: 0.07, length: 0.86, chamferRadius: 0.055)
+        hoodGeometry.firstMaterial = paint
+        let hoodNode = SCNNode(geometry: hoodGeometry)
+        hoodNode.position = SCNVector3(0, 1.47, -1.08)
+        body.addChildNode(hoodNode)
+        bodyPanels[.hood] = hoodNode
+
+        let roofGeometry = SCNBox(width: 1.48, height: 0.07, length: 1.15, chamferRadius: 0.07)
+        roofGeometry.firstMaterial = paint
+        let roofNode = SCNNode(geometry: roofGeometry)
+        roofNode.position = SCNVector3(0, 1.96, 0.18)
+        body.addChildNode(roofNode)
+        bodyPanels[.roof] = roofNode
 
         if model == .bmwM3 {
             for x: Float in [-0.19, 0.19] {
@@ -335,11 +350,25 @@ final class GameScene: SCNScene {
         physics.step(frameDelta: dt, throttle: throttle, steering: steering, brake: brake)
 
         bodyMesh.geometry = makeFlexbodyGeometry()
+        for (group, panel) in bodyPanels {
+            let indices: [Int] = group == .hood ? Array(0...9) : [10,11,12,13,14,25,26,27,28,29,40,41,42,43,44,55,56,57,58,59]
+            let points = indices.map { physics.nodes[$0].position }
+            let center = points.reduce(SIMD3<Float>.zero, +) / Float(points.count)
+            panel.position = SCNVector3(center.x, center.y + (group == .roof ? 0.50 : 0.04), center.z)
+            panel.isHidden = false
+        }
         for (group, node) in bumperNodes {
             let centerIndex = group == .bumperFront ? 66 : 69
             let p = physics.nodes[centerIndex].position
             node.position = SCNVector3(p.x, p.y, p.z)
             node.isHidden = physics.detachedGroups.contains(group)
+        }
+        for (group, panel) in bodyPanels {
+            let indices: [Int] = group == .hood ? Array(0...9) : [10,11,12,13,14,25,26,27,28,29,40,41,42,43,44,55,56,57,58,59]
+            let points = indices.map { physics.nodes[$0].position }
+            let center = points.reduce(SIMD3<Float>.zero, +) / Float(points.count)
+            panel.position = SCNVector3(center.x, center.y + (group == .roof ? 0.50 : 0.04), center.z)
+            panel.isHidden = physics.detachedGroups.contains(group)
         }
         for (group, panel) in doorPanels {
             let indices = group == .doorLeft ? Array(70...73) : Array(74...77)
@@ -372,11 +401,13 @@ final class GameScene: SCNScene {
         debugRoot.isHidden = !showNodes
 
         if physics.impactPulse > 0.18 {
-            triggerCrashEffects(strength: physics.impactPulse, at: physics.impactPosition, time: deltaTime)
+            triggerCrashEffects(strength: physics.impactPulse, at: physics.impactPosition,
+                                surface: physics.impactSurface, time: deltaTime)
         }
         let rearWheel = physics.nodes.count > 62 ? physics.nodes[62].position : SIMD3<Float>.zero
         wheelDustEmitter.position = SCNVector3(rearWheel.x, rearWheel.y, rearWheel.z)
-        wheelDustParticles.birthRate = abs(throttle) > 0.72 ? (graphicsQuality == .high ? 22 : 8) : 0
+        wheelDustParticles.birthRate = (abs(throttle) > 0.72 || brake > 0.72)
+            ? (graphicsQuality == .high ? 22 : 8) : 0
 
         if shakeStrength > 0.005 {
             shakeClock += dt * 55
@@ -392,7 +423,7 @@ final class GameScene: SCNScene {
         }
     }
 
-    private func triggerCrashEffects(strength: Float, at position: SIMD3<Float>, time: TimeInterval) {
+    private func triggerCrashEffects(strength: Float, at position: SIMD3<Float>, surface: SurfaceTag, time: TimeInterval) {
         guard time - lastImpactTime > 0.12 else { return }
         lastImpactTime = time
         let p = SCNVector3(position.x, position.y, position.z)
@@ -405,7 +436,7 @@ final class GameScene: SCNScene {
             self.dustParticles.birthRate = 0
         }
 
-        if strength > 0.35 {
+        if strength > 0.35 && surface == .steel {
             sparkEmitter.position = p
             sparkParticles.birthRate = CGFloat((graphicsQuality == .high ? 150 : 48) * strength)
             sparkGeneration += 1
@@ -451,6 +482,7 @@ final class GameScene: SCNScene {
         rimNodes.removeAll()
         bumperNodes.removeAll()
         doorPanels.removeAll()
+        bodyPanels.removeAll()
         nodeMarkers.forEach { $0.removeFromParentNode() }
         beamLines.forEach { $0.removeFromParentNode() }
         nodeMarkers.removeAll()
