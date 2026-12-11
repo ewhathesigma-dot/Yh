@@ -19,6 +19,9 @@ targets:
       - path: Sources/HellcatInterior.swift
       - path: Sources/VehiclePhysics.swift
       - path: Sources/VehicleBuilder.swift
+    resources:
+      - path: Resources/GridMap
+        buildPhase: resources
     info:
       path: Sources/Info.plist
     settings:

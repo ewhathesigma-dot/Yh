@@ -100,7 +100,10 @@ final class GameScene: SCNScene {
 
         let floor = SCNFloor()
         floor.reflectivity = 0.08
-        floor.firstMaterial = material(UIColor(white: 0.16, alpha: 1), roughness: 0.94, metalness: 0.04)
+        floor.firstMaterial = gridTextureMaterial("Grass-01-D", fallback: UIColor(red: 0.20, green: 0.28, blue: 0.16, alpha: 1), roughness: 0.96)
+        floor.firstMaterial?.diffuse.wrapS = .repeat
+        floor.firstMaterial?.diffuse.wrapT = .repeat
+        floor.firstMaterial?.diffuse.contentsTransform = SCNMatrix4MakeScale(18, 18, 1)
         rootNode.addChildNode(SCNNode(geometry: floor))
 
         sun.type = .directional
@@ -129,10 +132,15 @@ final class GameScene: SCNScene {
         rootNode.addChildNode(cameraNode)
 
         let lane = SCNBox(width: 8, height: 0.025, length: 100, chamferRadius: 0)
-        lane.firstMaterial = material(UIColor(white: 0.12, alpha: 1), roughness: 0.95)
+        lane.firstMaterial = gridTextureMaterial("road_asphalt_2lane_d", fallback: UIColor(white: 0.13, alpha: 1), roughness: 0.92)
+        lane.firstMaterial?.diffuse.wrapS = .repeat
+        lane.firstMaterial?.diffuse.wrapT = .repeat
+        lane.firstMaterial?.diffuse.contentsTransform = SCNMatrix4MakeScale(1, 12, 1)
         let laneNode = SCNNode(geometry: lane)
         laneNode.position = SCNVector3(0, 0.005, 0)
         rootNode.addChildNode(laneNode)
+
+        setupGridMapCrashProps()
 
         for x: Float in [-3, 3] {
             let stripe = SCNBox(width: 0.035, height: 0.03, length: 100, chamferRadius: 0)
@@ -140,6 +148,52 @@ final class GameScene: SCNScene {
             let stripeNode = SCNNode(geometry: stripe)
             stripeNode.position = SCNVector3(x, 0.025, 0)
             rootNode.addChildNode(stripeNode)
+        }
+    }
+
+
+    /// Converted GridMap JPGs are optional. Missing/undecodable assets use a PBR fallback.
+    private func gridTextureMaterial(_ name: String, fallback: UIColor, roughness: CGFloat) -> SCNMaterial {
+        let result = material(fallback, roughness: roughness)
+        if let url = Bundle.main.url(forResource: name, withExtension: "jpg", subdirectory: "GridMap"),
+           let image = UIImage(contentsOfFile: url.path) {
+            result.diffuse.contents = image
+        }
+        result.diffuse.mipFilter = .linear
+        result.diffuse.minificationFilter = .linear
+        result.diffuse.magnificationFilter = .linear
+        return result
+    }
+
+    /// GridMap-inspired visual props. They are not solver collision bodies yet.
+    private func setupGridMapCrashProps() {
+        let barrierMaterial = gridTextureMaterial("concrete_barrier-01_d",
+            fallback: UIColor(white: 0.48, alpha: 1), roughness: 0.88)
+        let concrete = material(UIColor(white: 0.56, alpha: 1), roughness: 0.9)
+
+        for z: Float in stride(from: -28, through: 28, by: 14) {
+            for side: Float in [-1, 1] {
+                let geometry = SCNBox(width: 0.42, height: 0.82, length: 5.2, chamferRadius: 0.06)
+                geometry.firstMaterial = barrierMaterial
+                let node = SCNNode(geometry: geometry)
+                node.position = SCNVector3(side * 5.0, 0.41, z)
+                rootNode.addChildNode(node)
+            }
+        }
+        for z: Float in [-17, 17] {
+            let geometry = SCNBox(width: 1.8, height: 1.2, length: 1.8, chamferRadius: 0.04)
+            geometry.firstMaterial = concrete
+            let node = SCNNode(geometry: geometry)
+            node.position = SCNVector3(z < 0 ? -2.5 : 2.5, 0.6, z)
+            rootNode.addChildNode(node)
+        }
+        for (x, z, angle): (Float, Float, Float) in [(-1.9, -8, 0.12), (1.9, 10, -0.12)] {
+            let geometry = SCNBox(width: 2.4, height: 0.34, length: 3.6, chamferRadius: 0.03)
+            geometry.firstMaterial = concrete
+            let node = SCNNode(geometry: geometry)
+            node.position = SCNVector3(x, 0.22, z)
+            node.eulerAngles.x = angle
+            rootNode.addChildNode(node)
         }
     }
 
