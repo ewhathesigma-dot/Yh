@@ -39,6 +39,7 @@ final class VehiclePhysics {
     private(set) var impactEnergy: Float = 0
     private(set) var impactPulse: Float = 0
     private(set) var impactPosition = SIMD3<Float>.zero
+    private(set) var impactSurface: SurfaceTag = .steel
     private(set) var detachedGroups: Set<PartGroup> = []
     var gravity = SIMD3<Float>(0, -9.81, 0)
     var groundHeight: Float = 0
@@ -143,6 +144,7 @@ final class VehiclePhysics {
                     if speed > 1.5 {
                         impactPulse = max(impactPulse, min(speed / 18.0, 1.0))
                         impactPosition = node.position
+                        impactSurface = node.surface
                     }
                     let frontPenetration = barrierMax.z - node.position.z
                     let backPenetration = node.position.z - barrierMin.z
@@ -178,6 +180,7 @@ final class VehiclePhysics {
         impactEnergy = 0
         impactPulse = 0
         impactPosition = .zero
+        impactSurface = .steel
         detachedGroups.removeAll()
     }
 }
