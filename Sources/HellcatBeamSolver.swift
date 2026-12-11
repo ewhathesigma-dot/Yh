@@ -159,7 +159,7 @@ final class HellcatBeamSolver {
         func linkLoop(_ ring: [Int32], stiffness: Float, kind: BeamKind, breakGroup: String? = nil) {
             guard ring.count > 1 else { return }
             for i in 0..<ring.count {
-                addBeam(ring[i], ring[(i + 1) % ring.count], stiffness: stiffness, kind: kind, breakGroup: breakGroup)
+                addBeam(ring[i], ring[(i + 1) % ring.count], stiffness: stiffness, breakGroup: breakGroup, kind: kind)
             }
         }
 
