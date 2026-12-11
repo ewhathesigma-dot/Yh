@@ -20,12 +20,7 @@ targets:
       - path: Sources/VehiclePhysics.swift
       - path: Sources/VehicleBuilder.swift
     info:
-      properties:
-        CFBundleDisplayName: Yh Crash Lab
-        UILaunchScreen: {}
-        UISupportedInterfaceOrientations:
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight
+      path: Sources/Info.plist
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.ewhathesigma.yh
       GENERATE_INFOPLIST_FILE: YES
