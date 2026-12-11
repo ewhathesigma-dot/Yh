@@ -37,6 +37,8 @@ final class VehiclePhysics {
     private(set) var bentCentimeters: Float = 0
     private(set) var brokenCount = 0
     private(set) var impactEnergy: Float = 0
+    private(set) var impactPulse: Float = 0
+    private(set) var impactPosition = SIMD3<Float>.zero
     private(set) var detachedGroups: Set<PartGroup> = []
     var gravity = SIMD3<Float>(0, -9.81, 0)
     var groundHeight: Float = 0
@@ -54,7 +56,8 @@ final class VehiclePhysics {
         self.forces = Array(repeating: .zero, count: nodes.count)
     }
 
-    func step(frameDelta: Float, throttle: Float, steering: Float) {
+    func step(frameDelta: Float, throttle: Float, steering: Float, brake: Float = 0) {
+        impactPulse = 0
         let frame = min(max(frameDelta, 0), 1.0 / 20.0)
         let count = max(1, min(substeps, 24))
         let dt = min(frame, fixedStep) / Float(count)
@@ -80,6 +83,10 @@ final class VehiclePhysics {
             }
             for i in nodes.indices where nodes[i].group == .chassis {
                 forces[i].x += steering * 115
+                let speed = simd_length(nodes[i].velocity)
+                if speed > 0.01 && brake > 0 {
+                    forces[i] -= nodes[i].velocity / speed * (min(max(brake, 0), 1) * 900)
+                }
             }
 
             for index in beams.indices {
@@ -133,6 +140,10 @@ final class VehiclePhysics {
                    node.position.z > barrierMin.z && node.position.z < barrierMax.z {
                     let speed = simd_length(node.velocity)
                     impactEnergy += 0.5 * speed * speed / Float(max(1, nodes.count))
+                    if speed > 1.5 {
+                        impactPulse = max(impactPulse, min(speed / 18.0, 1.0))
+                        impactPosition = node.position
+                    }
                     let frontPenetration = barrierMax.z - node.position.z
                     let backPenetration = node.position.z - barrierMin.z
                     if frontPenetration < backPenetration {
@@ -165,6 +176,8 @@ final class VehiclePhysics {
         bentCentimeters = 0
         brokenCount = 0
         impactEnergy = 0
+        impactPulse = 0
+        impactPosition = .zero
         detachedGroups.removeAll()
     }
 }
