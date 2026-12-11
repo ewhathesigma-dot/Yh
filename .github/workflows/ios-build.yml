@@ -18,13 +18,27 @@ jobs:
         run: xcodegen generate
       - name: Build for iOS Simulator
         run: |
+          set -euo pipefail
           xcodebuild \
             -project Yh.xcodeproj \
             -scheme Yh \
+            -configuration Debug \
             -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             CODE_SIGNING_ALLOWED=NO \
             build
+          APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Debug-iphonesimulator/Yh.app"
+          test -d "$APP_PATH"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$RUNNER_TEMP/Yh-Simulator.app.zip"
+      - name: Upload verified simulator build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Yh-Crash-Lab-Simulator
+          path: ${{ runner.temp }}/Yh-Simulator.app.zip
+          if-no-files-found: error
+          retention-days: 14
 
   device-ipa:
     name: Archive and export installable IPA
@@ -48,7 +62,11 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
             echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Simulator build will run. Add APPLE_CERTIFICATE_BASE64, APPLE_CERTIFICATE_PASSWORD, APPLE_PROVISIONING_PROFILE_BASE64, and APPLE_TEAM_ID repository secrets to enable the installable IPA."
+            echo "::warning::No installable IPA will be exported because Apple signing secrets are missing."
+            {
+              echo "## iPhone IPA not exported"
+              echo "The simulator build can still be tested. To export an installable iPhone IPA, configure the four Apple signing repository secrets and rerun this workflow."
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Install signing certificate and provisioning profile
         if: steps.signing.outputs.ready == 'true'
