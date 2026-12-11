@@ -40,6 +40,22 @@ final class GameScene: SCNScene {
     var throttle: Float = 0
     var brake: Float = 0
     var steering: Float = 0
+    private var targetThrottle: Float = 0
+    private var targetBrake: Float = 0
+    private var targetSteering: Float = 0
+
+    func setDrivingTargets(steering: Float, throttle: Float, brake: Float) {
+        targetSteering = min(max(steering, -1), 1)
+        targetThrottle = min(max(throttle, -1), 1)
+        targetBrake = min(max(brake, 0), 1)
+    }
+
+    private func smoothControls(_ dt: Float) {
+        let blend = 1 - exp(-10 * dt)
+        steering += (targetSteering - steering) * blend
+        throttle += (targetThrottle - throttle) * blend
+        brake += (targetBrake - brake) * blend
+    }
     var showNodes = false
     lazy var ticker = HellcatSceneTicker(scene: self)
 
@@ -281,6 +297,7 @@ final class GameScene: SCNScene {
     func update(at time: TimeInterval) {
         let dt = previousTime == 0 ? 1.0 / 60.0 : min(max(time - previousTime, 0), 1.0 / 20.0)
         previousTime = time
+        smoothControls(Float(dt))
         solver.step(deltaTime: dt, throttle: throttle, brake: brake, steering: steering)
         interiorVisuals?.sync(with: solver, handles: interiorHandles, steeringInput: steering)
 
@@ -359,6 +376,9 @@ final class GameScene: SCNScene {
         let interior = HellcatInteriorVisuals()
         vehicleRoot.addChildNode(interior.rootNode)
         interiorVisuals = interior
+        targetThrottle = 0
+        targetBrake = 0
+        targetSteering = 0
         throttle = 0
         brake = 0
         steering = 0
