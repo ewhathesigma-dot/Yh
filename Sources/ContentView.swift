@@ -9,26 +9,29 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            SceneView(scene: scene, options: [.rendersContinuously, .autoenablesDefaultLighting])
+            SceneView(scene: scene, options: [.rendersContinuously, .autoenablesDefaultLighting], delegate: scene.ticker)
                 .ignoresSafeArea()
-                .onAppear {
-                    scene.isPaused = false
-                }
+                .onAppear { scene.isPaused = false }
             VStack {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("YH CRASH LAB").font(.system(size: 18, weight: .black, design: .rounded))
-                        Text("SIMD SOFT-BODY • 20 SUBSTEPS").font(.system(size: 10, weight: .bold, design: .monospaced))
-                        Text("BENT  \(Int(scene.physics.bentCentimeters)) cm   BROKEN  \(scene.physics.brokenCount)")
-                            .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        Text("\(scene.model.title) • SIMD SOFT-BODY").font(.system(size: 10, weight: .bold, design: .monospaced))
+                        Text("BENT \(Int(scene.physics.bentCentimeters)) cm   BROKEN \(scene.physics.brokenCount)   IMPACT \(Int(scene.physics.impactEnergy))")
+                            .font(.system(size: 11, weight: .bold, design: .monospaced))
                     }
                     Spacer()
+                    Button("CAR") { scene.cycleVehicle() }.buttonStyle(.borderedProminent)
                     Button(showNodes ? "NODES ON" : "NODES") {
                         showNodes.toggle()
                         scene.showNodes = showNodes
-                    }.buttonStyle(.borderedProminent)
+                    }.buttonStyle(.bordered)
                     Button("CAM") { scene.cycleCamera() }.buttonStyle(.bordered)
-                    Button("RESET") { scene.reset() }.buttonStyle(.bordered)
+                    Button("RESET") {
+                        scene.reset()
+                        throttle = 0
+                        steering = 0
+                    }.buttonStyle(.bordered)
                 }
                 Spacer()
                 HStack(alignment: .bottom) {
@@ -39,7 +42,7 @@ struct ContentView: View {
                     }
                     Spacer()
                     VStack(spacing: 12) {
-                        Text("THROTTLE").font(.caption2.bold())
+                        Text("THROTTLE / REVERSE").font(.caption2.bold())
                         Slider(value: Binding(get: { Double(throttle) }, set: { throttle = Float($0); scene.throttle = throttle }), in: -1...1)
                             .frame(width: 180)
                     }

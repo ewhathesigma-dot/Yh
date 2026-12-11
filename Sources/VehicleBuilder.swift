@@ -1,11 +1,28 @@
 import Foundation
 import simd
 
+enum VehicleModel: CaseIterable {
+    case sportSedan
+    case bmwM3
+
+    var title: String {
+        switch self {
+        case .sportSedan: return "SPORT SEDAN"
+        case .bmwM3: return "BMW M3-INSPIRED"
+        }
+    }
+
+    var halfWidth: Float { self == .bmwM3 ? 0.91 : 0.86 }
+    var lengthScale: Float { self == .bmwM3 ? 1.0 : 0.96 }
+}
+
 enum VehicleBuilder {
-    static func makeSedan() -> VehiclePhysics {
+    static func make(_ model: VehicleModel) -> VehiclePhysics {
         var nodes: [PhysicsNode] = []
         var beams: [PhysicsBeam] = []
         var grid = Array(repeating: 0, count: 5 * 3 * 4)
+        let halfWidth = model.halfWidth
+        let lengthScale = model.lengthScale
 
         func gridIndex(_ x: Int, _ y: Int, _ z: Int) -> Int { (z * 3 + y) * 5 + x }
         func addNode(_ p: SIMD3<Float>, group: PartGroup = .chassis, wheel: Bool = false) -> Int {
@@ -15,16 +32,16 @@ enum VehicleBuilder {
         }
         func addBeam(_ a: Int, _ b: Int, _ group: PartGroup = .chassis, stiffness: Float = 42000) {
             let length = simd_length(nodes[b].position - nodes[a].position)
-            beams.append(PhysicsBeam(a: a, b: b, restLength: length, stiffness: stiffness, damping: 190, yieldStrain: 0.075, breakStrain: 0.32, group: group))
+            beams.append(PhysicsBeam(a: a, b: b, restLength: length, stiffness: stiffness, damping: 190, yieldStrain: 0.075, breakStrain: 0.30, group: group))
         }
 
-        // Five longitudinal stations, three height bands, five points across the body.
+        // A cross-braced 5 x 3 x 4 body lattice. First 60 nodes form the flexbody surface.
         for z in 0..<4 {
             for y in 0..<3 {
                 for x in 0..<5 {
-                    let px = Float(x - 2) * 0.43
+                    let px = Float(x - 2) * (halfWidth / 2)
                     let py = 0.48 + Float(y) * 0.48
-                    let pz = Float(z) * 1.05 - 1.58
+                    let pz = (Float(z) * 1.05 - 1.58) * lengthScale
                     let group: PartGroup = y == 2 ? .roof : (z == 0 ? .hood : .chassis)
                     grid[gridIndex(x,y,z)] = addNode(SIMD3(px, py, pz), group: group)
                 }
@@ -45,10 +62,11 @@ enum VehicleBuilder {
             }
         }
 
-        // Four wheel hubs and compliant suspension links.
+        let wheelZ = 1.18 * lengthScale
+        let wheelX = halfWidth + 0.02
         let wheelPositions: [(SIMD3<Float>, PartGroup)] = [
-            (SIMD3(-0.88,0.28,-1.18), .wheelFL), (SIMD3(0.88,0.28,-1.18), .wheelFR),
-            (SIMD3(-0.88,0.28,1.18), .wheelRL), (SIMD3(0.88,0.28,1.18), .wheelRR)
+            (SIMD3(-wheelX,0.28,-wheelZ), .wheelFL), (SIMD3(wheelX,0.28,-wheelZ), .wheelFR),
+            (SIMD3(-wheelX,0.28,wheelZ), .wheelRL), (SIMD3(wheelX,0.28,wheelZ), .wheelRR)
         ]
         for (position, group) in wheelPositions {
             let hub = addNode(position, group: group, wheel: true)
@@ -58,18 +76,16 @@ enum VehicleBuilder {
             if let nearest { addBeam(nearest, hub, group, stiffness: 14500) }
         }
 
-        // Bumper attachment beams form independent break groups.
         for z in [0, 3] {
             let group: PartGroup = z == 0 ? .bumperFront : .bumperRear
-            let pz: Float = z == 0 ? -1.92 : 1.92
-            let left = addNode(SIMD3(-0.9,0.55,pz), group: group)
-            let right = addNode(SIMD3(0.9,0.55,pz), group: group)
+            let pz: Float = (z == 0 ? -1.92 : 1.92) * lengthScale
+            let left = addNode(SIMD3(-halfWidth,0.55,pz), group: group)
+            let right = addNode(SIMD3(halfWidth,0.55,pz), group: group)
             let center = addNode(SIMD3(0,0.62,pz), group: group)
             for x in 0..<5 { addBeam(grid[gridIndex(x,0,z)], center, group, stiffness: 22000) }
             addBeam(left, center, group, stiffness: 22000)
             addBeam(center, right, group, stiffness: 22000)
         }
-
         return VehiclePhysics(nodes: nodes, beams: beams)
     }
 }

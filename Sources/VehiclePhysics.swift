@@ -1,12 +1,10 @@
 import Foundation
 import simd
 
-enum SurfaceTag: UInt8 {
-    case steel, rubber, glass
-}
-
+enum SurfaceTag: UInt8 { case steel, rubber, glass }
 enum PartGroup: Int, CaseIterable {
-    case chassis, bumperFront, bumperRear, hood, doorLeft, doorRight, roof, wheelFL, wheelFR, wheelRL, wheelRR
+    case chassis, bumperFront, bumperRear, hood, doorLeft, doorRight, roof
+    case wheelFL, wheelFR, wheelRL, wheelRR
 }
 
 struct PhysicsNode {
@@ -15,7 +13,7 @@ struct PhysicsNode {
     var inverseMass: Float
     var surface: SurfaceTag
     var group: PartGroup
-    var isWheelContact: Bool = false
+    var isWheelContact = false
 }
 
 struct PhysicsBeam {
@@ -34,18 +32,25 @@ struct PhysicsBeam {
 final class VehiclePhysics {
     private(set) var nodes: [PhysicsNode]
     private(set) var beams: [PhysicsBeam]
+    private let initialNodes: [PhysicsNode]
+    private let initialBeams: [PhysicsBeam]
     private(set) var bentCentimeters: Float = 0
     private(set) var brokenCount = 0
+    private(set) var impactEnergy: Float = 0
     private(set) var detachedGroups: Set<PartGroup> = []
     var gravity = SIMD3<Float>(0, -9.81, 0)
     var groundHeight: Float = 0
     var substeps = 20
     private var forces: [SIMD3<Float>]
     private let fixedStep: Float = 1.0 / 60.0
+    private let barrierMin = SIMD3<Float>(-2.1, 0, 4.05)
+    private let barrierMax = SIMD3<Float>(2.1, 1.55, 4.45)
 
     init(nodes: [PhysicsNode], beams: [PhysicsBeam]) {
         self.nodes = nodes
         self.beams = beams
+        self.initialNodes = nodes
+        self.initialBeams = beams
         self.forces = Array(repeating: .zero, count: nodes.count)
     }
 
@@ -61,10 +66,20 @@ final class VehiclePhysics {
                 forces[i] = gravity / nodes[i].inverseMass
             }
 
-            // Low-speed drive force is applied to the chassis; no SceneKit objects enter this loop.
-            let drive = SIMD3<Float>(steering * 900, 0, throttle * 2200)
+            // Rear-wheel drive, front steering response and mild aerodynamic drag.
+            let drive = throttle * 1750
+            for i in nodes.indices {
+                let group = nodes[i].group
+                if group == .wheelRL || group == .wheelRR {
+                    forces[i].z += drive * 0.5
+                }
+                if group == .wheelFL || group == .wheelFR {
+                    forces[i].x += steering * (group == .wheelFL ? -1 : 1) * 420
+                }
+                forces[i] -= nodes[i].velocity * 5.5
+            }
             for i in nodes.indices where nodes[i].group == .chassis {
-                forces[i] += drive / Float(max(1, nodes.count / 3))
+                forces[i].x += steering * 115
             }
 
             for index in beams.indices {
@@ -77,19 +92,16 @@ final class VehiclePhysics {
                 let direction = delta / length
                 let relativeSpeed = simd_dot(nodes[beam.b].velocity - nodes[beam.a].velocity, direction)
                 let extension = length - beam.restLength
-                let forceMagnitude = beam.stiffness * extension + beam.damping * relativeSpeed
-                let force = direction * forceMagnitude
+                let force = direction * (beam.stiffness * extension + beam.damping * relativeSpeed)
                 forces[beam.a] += force
                 forces[beam.b] -= force
                 let strain = abs(extension) / max(beam.restLength, 0.001)
                 beams[index].stress = min(1, strain / max(beam.breakStrain, 0.001))
-
                 if strain > beam.breakStrain {
                     beams[index].broken = true
                     brokenCount += 1
                 } else if strain > beam.yieldStrain {
-                    // Plasticity only after a meaningful strain threshold.
-                    let plasticStep = extension * 0.015
+                    let plasticStep = extension * 0.012
                     beams[index].restLength += plasticStep
                     bentCentimeters += abs(plasticStep) * 100
                 }
@@ -100,9 +112,32 @@ final class VehiclePhysics {
                 node.velocity += forces[i] * node.inverseMass * dt
                 node.velocity *= 0.999
                 node.position += node.velocity * dt
-                if node.isWheelContact && node.position.y < groundHeight + 0.12 {
-                    node.position.y = groundHeight + 0.12
+
+                // Ground contact and tire grip.
+                if node.position.y < groundHeight + (node.isWheelContact ? 0.12 : 0.035) {
+                    node.position.y = groundHeight + (node.isWheelContact ? 0.12 : 0.035)
                     if node.velocity.y < 0 { node.velocity.y = 0 }
+                    let grip: Float = node.isWheelContact ? 0.88 : 0.72
+                    node.velocity.x *= grip
+                    node.velocity.z *= grip
+                }
+
+                // Simple static AABB crash barrier contact with impact-energy estimate.
+                if node.position.x > barrierMin.x && node.position.x < barrierMax.x &&
+                   node.position.y > barrierMin.y && node.position.y < barrierMax.y &&
+                   node.position.z > barrierMin.z && node.position.z < barrierMax.z {
+                    let speed = simd_length(node.velocity)
+                    impactEnergy += 0.5 * speed * speed / Float(max(1, nodes.count))
+                    let frontPenetration = barrierMax.z - node.position.z
+                    let backPenetration = node.position.z - barrierMin.z
+                    if frontPenetration < backPenetration {
+                        node.position.z = barrierMax.z
+                    } else {
+                        node.position.z = barrierMin.z
+                    }
+                    node.velocity.z *= -0.12
+                    node.velocity.x *= 0.68
+                    if speed > 2.0 { bentCentimeters += min(speed * 0.015, 0.4) }
                 }
                 nodes[i] = node
             }
@@ -112,22 +147,19 @@ final class VehiclePhysics {
     func detach(_ group: PartGroup) {
         guard group != .chassis else { return }
         detachedGroups.insert(group)
-        for i in beams.indices where beams[i].group == group {
-            if !beams[i].broken {
-                beams[i].broken = true
-                brokenCount += 1
-            }
+        for i in beams.indices where beams[i].group == group && !beams[i].broken {
+            beams[i].broken = true
+            brokenCount += 1
         }
-        // Node velocities are deliberately untouched: detached pieces retain momentum.
     }
 
-    func resetDamage() {
-        detachedGroups.removeAll()
-        brokenCount = 0
+    func reset() {
+        nodes = initialNodes
+        beams = initialBeams
+        forces = Array(repeating: .zero, count: nodes.count)
         bentCentimeters = 0
-        for i in beams.indices {
-            beams[i].broken = false
-            beams[i].stress = 0
-        }
+        brokenCount = 0
+        impactEnergy = 0
+        detachedGroups.removeAll()
     }
 }

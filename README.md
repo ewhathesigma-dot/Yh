@@ -1,19 +1,23 @@
-# Yh — BeamNG-inspired iOS vehicle deformation prototype
+# Yh Crash Lab — iOS vehicle crash prototype
 
-A native SwiftUI + SceneKit starter for an interactive vehicle crash/deformation sandbox. The project uses a custom SIMD node-and-beam solver; SceneKit is presentation-only.
+A native SwiftUI + SceneKit vehicle deformation sandbox with a custom SIMD node-and-beam solver.
 
 ## Open and run
-1. Install XcodeGen (for example, with Homebrew: `brew install xcodegen`).
-2. From this directory run `xcodegen generate`.
+1. On a Mac with Xcode installed, install XcodeGen: `brew install xcodegen`.
+2. In this folder run `xcodegen generate`.
 3. Open `Yh.xcodeproj`, select an iPhone simulator/device, and run.
 
-Target: iOS 17+, Swift 5.9. The initial scene is landscape-oriented and tuned for an iPhone-class device.
+Target: iOS 17+, Swift 5.9. Landscape layout.
 
-## Included
-- Flat Swift arrays of `SIMD3<Float>` positions/velocities and beam data.
-- 20 fixed physics substeps per rendered update, spring/damper beams, ground contact, plastic rest-length change, and breakable component groups.
-- A cross-braced body lattice with cabin, front/rear rails, wheel/suspension nodes and detachable bumper/hood/door/roof groups.
-- SceneKit debug nodes and beam stress coloring, driving controls, reset, camera toggle, and a simple test arena.
+## Included in this iteration
+- Cross-braced SIMD node/beam body with 20 physics substeps.
+- A deformable SceneKit body mesh whose vertices follow physics nodes.
+- Plastic beam deformation, break thresholds, live beam stress colors, and node debugging.
+- Simple ground/tire grip, rear-wheel drive input, steering response, and reverse.
+- A fixed crash-barrier AABB contact model with a basic impact-energy counter.
+- Reset restores the original node and beam state.
+- A BMW M3-inspired selectable car model with twin-kidney-style grille and paired headlights, plus a generic sport sedan. No BMW logo or official assets are included.
+- Camera toggle, driving sliders, and a simple test arena.
 
-## Prototype limitations
-This is a runnable foundation, not a validated vehicle dynamics package or production BeamNG equivalent. The initial flexbody is a lightweight set of SceneKit panels driven by physics node groups; it is not a high-resolution vertex skin. Tire friction, steering geometry, collision broadphase, energy accounting, and calibrated material/beam data need iterative tuning and device profiling. No claim of a verified 60 FPS budget is made until profiled on hardware.
+## Important prototype limits
+This is an experimental foundation, not a finished BeamNG-equivalent simulator. Collision is a simple barrier contact test, not a full broadphase/narrowphase solver. Suspension, tire forces, body panel detachment visuals, glass breakage, smoke/sparks, and material calibration still need work. The flexbody is a low-resolution mesh driven by a small lattice, not a detailed production vehicle skin. It has not been built in Xcode or profiled on an iPhone in this update.
