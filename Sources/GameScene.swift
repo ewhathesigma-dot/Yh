@@ -102,6 +102,15 @@ final class GameScene: SCNScene {
             }
         }
 
+        for (group, nodeIndex, z) in [(PartGroup.bumperFront, 66, -1.92), (.bumperRear, 69, 1.92)] {
+            let bumper = SCNBox(width: 1.82, height: 0.22, length: 0.22, chamferRadius: 0.06)
+            bumper.firstMaterial = paint
+            let bumperNode = SCNNode(geometry: bumper)
+            bumperNode.position = SCNVector3(physics.nodes[nodeIndex].position.x, physics.nodes[nodeIndex].position.y, z)
+            body.addChildNode(bumperNode)
+            bumperNodes[group] = bumperNode
+        }
+
         for x: Float in [-0.93, 0.93] {
             for z: Float in [-1.18, 1.18] {
                 let tire = SCNTorus(ringRadius: 0.31, pipeRadius: 0.12)
@@ -165,6 +174,14 @@ final class GameScene: SCNScene {
         physics.step(frameDelta: dt, throttle: throttle, steering: steering)
         // Flexbody vertices are already in world-aligned vehicle coordinates; keep the parent at origin.
         bodyMesh.geometry = makeFlexbodyGeometry()
+        for (group, node) in bumperNodes {
+            let centerIndex = group == .bumperFront ? 66 : 69
+            if centerIndex < physics.nodes.count {
+                let p = physics.nodes[centerIndex].position
+                node.position = SCNVector3(p.x, p.y, p.z)
+            }
+            node.isHidden = physics.detachedGroups.contains(group)
+        }
         for (i, wheel) in wheelNodes.enumerated() where 60 + i < physics.nodes.count {
             let p = physics.nodes[60 + i].position
             wheel.position = SCNVector3(p.x, p.y, p.z)
@@ -203,6 +220,7 @@ final class GameScene: SCNScene {
         body.removeFromParentNode()
         body.childNodes.forEach { $0.removeFromParentNode() }
         wheelNodes.removeAll()
+        bumperNodes.removeAll()
         nodeMarkers.forEach { $0.removeFromParentNode() }
         beamLines.forEach { $0.removeFromParentNode() }
         nodeMarkers.removeAll()
@@ -219,6 +237,12 @@ final class GameScene: SCNScene {
         lastTime = 0
         body.position = .zero
         bodyMesh.geometry = makeFlexbodyGeometry()
+        for (group, node) in bumperNodes {
+            let centerIndex = group == .bumperFront ? 66 : 69
+            let p = physics.nodes[centerIndex].position
+            node.position = SCNVector3(p.x,p.y,p.z)
+            node.isHidden = false
+        }
         for (i, wheel) in wheelNodes.enumerated() where 60 + i < physics.nodes.count {
             let p = physics.nodes[60 + i].position
             wheel.position = SCNVector3(p.x,p.y,p.z)
