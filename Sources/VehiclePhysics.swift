@@ -1,10 +1,7 @@
 import Foundation
 import simd
 
-enum SurfaceTag: UInt8 {
-    case steel, rubber, glass
-}
-
+enum SurfaceTag: UInt8 { case steel, rubber, glass }
 enum PartGroup: Int, CaseIterable {
     case chassis, bumperFront, bumperRear, hood, doorLeft, doorRight, roof, wheelFL, wheelFR, wheelRL, wheelRR
 }
@@ -34,6 +31,8 @@ struct PhysicsBeam {
 final class VehiclePhysics {
     private(set) var nodes: [PhysicsNode]
     private(set) var beams: [PhysicsBeam]
+    private let initialNodes: [PhysicsNode]
+    private let initialBeams: [PhysicsBeam]
     private(set) var bentCentimeters: Float = 0
     private(set) var brokenCount = 0
     private(set) var detachedGroups: Set<PartGroup> = []
@@ -46,6 +45,8 @@ final class VehiclePhysics {
     init(nodes: [PhysicsNode], beams: [PhysicsBeam]) {
         self.nodes = nodes
         self.beams = beams
+        self.initialNodes = nodes
+        self.initialBeams = beams
         self.forces = Array(repeating: .zero, count: nodes.count)
     }
 
@@ -61,10 +62,10 @@ final class VehiclePhysics {
                 forces[i] = gravity / nodes[i].inverseMass
             }
 
-            // Low-speed drive force is applied to the chassis; no SceneKit objects enter this loop.
             let drive = SIMD3<Float>(steering * 900, 0, throttle * 2200)
+            let chassisCount = max(1, nodes.filter { $0.group == .chassis }.count)
             for i in nodes.indices where nodes[i].group == .chassis {
-                forces[i] += drive / Float(max(1, nodes.count / 3))
+                forces[i] += drive / Float(chassisCount)
             }
 
             for index in beams.indices {
@@ -88,7 +89,6 @@ final class VehiclePhysics {
                     beams[index].broken = true
                     brokenCount += 1
                 } else if strain > beam.yieldStrain {
-                    // Plasticity only after a meaningful strain threshold.
                     let plasticStep = extension * 0.015
                     beams[index].restLength += plasticStep
                     bentCentimeters += abs(plasticStep) * 100
@@ -110,24 +110,20 @@ final class VehiclePhysics {
     }
 
     func detach(_ group: PartGroup) {
-        guard group != .chassis else { return }
-        detachedGroups.insert(group)
-        for i in beams.indices where beams[i].group == group {
-            if !beams[i].broken {
-                beams[i].broken = true
-                brokenCount += 1
-            }
+        guard group != .chassis, detachedGroups.insert(group).inserted else { return }
+        for i in beams.indices where beams[i].group == group && !beams[i].broken {
+            beams[i].broken = true
+            brokenCount += 1
         }
-        // Node velocities are deliberately untouched: detached pieces retain momentum.
+        // Existing node velocities are untouched so detached components keep momentum.
     }
 
-    func resetDamage() {
-        detachedGroups.removeAll()
-        brokenCount = 0
+    func reset() {
+        nodes = initialNodes
+        beams = initialBeams
         bentCentimeters = 0
-        for i in beams.indices {
-            beams[i].broken = false
-            beams[i].stress = 0
-        }
+        brokenCount = 0
+        detachedGroups.removeAll()
+        forces = Array(repeating: .zero, count: nodes.count)
     }
 }
