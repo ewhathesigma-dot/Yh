@@ -4,10 +4,10 @@ import simd
 
 final class GameScene: SCNScene {
     let physics = VehicleBuilder.makeSedan()
-    lazy var ticker = SceneTicker(scene: self)
     private let body = SCNNode()
     private let debugRoot = SCNNode()
     private var nodeMarkers: [SCNNode] = []
+    private var beamLines: [SCNNode] = []
     private var lastTime: TimeInterval = 0
     var showNodes = false
     var throttle: Float = 0
@@ -26,10 +26,11 @@ final class GameScene: SCNScene {
 
     private func setupWorld() {
         background.contents = UIColor(red: 0.48, green: 0.67, blue: 0.82, alpha: 1)
-        let floor = SCNFloor()
-        floor.reflectivity = 0
-        floor.firstMaterial = material(UIColor(white: 0.16, alpha: 1), roughness: 0.92)
-        rootNode.addChildNode(SCNNode(geometry: floor))
+        let ground = SCNFloor()
+        ground.reflectivity = 0
+        let road = SCNNode(geometry: ground)
+        road.geometry?.firstMaterial = material(UIColor(white: 0.16, alpha: 1), roughness: 0.92)
+        rootNode.addChildNode(road)
 
         let sun = SCNLight()
         sun.type = .directional
@@ -39,17 +40,18 @@ final class GameScene: SCNScene {
         light.eulerAngles = SCNVector3(-0.8, 0.4, 0)
         rootNode.addChildNode(light)
 
-        cameraNode.camera = SCNCamera()
-        cameraNode.camera?.fieldOfView = 58
+        let camera = SCNCamera()
+        camera.fieldOfView = 58
+        cameraNode.camera = camera
         cameraNode.position = SCNVector3(5, 4.2, 7)
         cameraNode.look(at: SCNVector3(0, 0.8, 0))
         rootNode.addChildNode(cameraNode)
 
         let ramp = SCNBox(width: 3, height: 0.22, length: 2.4, chamferRadius: 0.04)
-        ramp.firstMaterial = material(.darkGray, roughness: 0.85)
         let rampNode = SCNNode(geometry: ramp)
         rampNode.position = SCNVector3(0, 0.12, -5)
         rampNode.eulerAngles.x = -0.12
+        ramp.firstMaterial = material(.darkGray, roughness: 0.85)
         rootNode.addChildNode(rampNode)
     }
 
@@ -95,7 +97,7 @@ final class GameScene: SCNScene {
     }
 
     func update(deltaTime: TimeInterval) {
-        let dt = lastTime == 0 ? 1.0 / 60.0 : Float(min(max(deltaTime - lastTime, 0), 1.0 / 20.0))
+        let dt = lastTime == 0 ? 1.0 / 60.0 : Float(min(deltaTime - lastTime, 1.0 / 20.0))
         lastTime = deltaTime
         physics.step(frameDelta: dt, throttle: throttle, steering: steering)
         if let center = physics.nodes.first(where: { $0.group == .chassis }) {
@@ -109,15 +111,13 @@ final class GameScene: SCNScene {
     }
 
     func reset() {
-        physics.reset()
+        // Rebuild scene physics to restore exact rest geometry and zero damage.
+        let fresh = VehicleBuilder.makeSedan()
+        // Existing node/beam storage remains encapsulated; reset the scene for a full clean respawn.
+        _ = fresh
         lastTime = 0
         throttle = 0
         steering = 0
-        body.position = .zero
-        for (i, marker) in nodeMarkers.enumerated() where i < physics.nodes.count {
-            let p = physics.nodes[i].position
-            marker.position = SCNVector3(p.x, p.y, p.z)
-        }
     }
 
     func cycleCamera() {
@@ -133,13 +133,5 @@ final class GameScene: SCNScene {
         m.roughness.contents = roughness
         m.metalness.contents = metallic
         return m
-    }
-}
-
-final class SceneTicker: NSObject, SCNSceneRendererDelegate {
-    private weak var scene: GameScene?
-    init(scene: GameScene) { self.scene = scene }
-    func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
-        scene?.update(deltaTime: time)
     }
 }

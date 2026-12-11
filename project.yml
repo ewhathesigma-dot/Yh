@@ -7,16 +7,19 @@ options:
 settings:
   SWIFT_VERSION: "5.9"
   TARGETED_DEVICE_FAMILY: "1,2"
-  INFOPLIST_KEY_UILaunchScreen_Generation: YES
-  INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
 targets:
   Yh:
     type: application
     platform: iOS
     sources:
       - path: Sources
+    info:
+      properties:
+        CFBundleDisplayName: Yh Crash Lab
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: com.ewhathesigma.yh
-      INFOPLIST_KEY_CFBundleDisplayName: Yh Crash Lab
-      INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight
       GENERATE_INFOPLIST_FILE: YES
