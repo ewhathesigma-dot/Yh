@@ -17,11 +17,13 @@ final class GameScene: SCNScene {
     private var beamLines: [SCNNode] = []
     private var wheelNodes: [SCNNode] = []
     private var rimNodes: [SCNNode] = []
+    private var suspensionNodes: [SCNNode] = []
     private var bumperNodes: [PartGroup: SCNNode] = [:]
     private var doorPanels: [PartGroup: SCNNode] = [:]
     private var bodyPanels: [PartGroup: SCNNode] = [:]
     private let wheelGroups: [PartGroup] = [.wheelFL, .wheelFR, .wheelRL, .wheelRR]
     private var lastTime: TimeInterval = 0
+    private var meshRefreshAccumulator: TimeInterval = 0
     private var lastImpactTime: TimeInterval = 0
     private var lastHapticTime: TimeInterval = 0
     private var shakeStrength: Float = 0
@@ -146,6 +148,7 @@ final class GameScene: SCNScene {
         glass.isDoubleSided = true
         let rubber = material(.black, roughness: 0.98, metallic: 0.0)
         let rimMaterial = material(UIColor(white: 0.62, alpha: 1), roughness: 0.24, metallic: 0.94)
+        let suspensionMaterial = material(UIColor(white: 0.48, alpha: 1), roughness: 0.34, metallic: 0.92)
 
         bodyMesh.geometry = makeFlexbodyGeometry()
         bodyMesh.geometry?.firstMaterial = paint
@@ -224,6 +227,14 @@ final class GameScene: SCNScene {
                 rimNode.eulerAngles.z = .pi / 2
                 body.addChildNode(rimNode)
                 rimNodes.append(rimNode)
+
+                let strut = SCNCylinder(radius: 0.038, height: 0.48)
+                strut.firstMaterial = suspensionMaterial
+                let strutNode = SCNNode(geometry: strut)
+                strutNode.position = SCNVector3(x * 0.78, 0.68, z)
+                strutNode.eulerAngles.z = x < 0 ? -0.16 : 0.16
+                body.addChildNode(strutNode)
+                suspensionNodes.append(strutNode)
             }
         }
         rootNode.addChildNode(body)
@@ -348,7 +359,12 @@ final class GameScene: SCNScene {
         lastTime = deltaTime
         physics.step(frameDelta: dt, throttle: throttle, steering: steering, brake: brake)
 
-        bodyMesh.geometry = makeFlexbodyGeometry()
+        meshRefreshAccumulator += TimeInterval(dt)
+        let meshInterval: TimeInterval = graphicsQuality == .high ? 1.0 / 60.0 : 1.0 / 30.0
+        if meshRefreshAccumulator >= meshInterval {
+            bodyMesh.geometry = makeFlexbodyGeometry()
+            meshRefreshAccumulator = 0
+        }
         for (group, node) in bumperNodes {
             let centerIndex = group == .bumperFront ? 66 : 69
             let p = physics.nodes[centerIndex].position
@@ -378,6 +394,7 @@ final class GameScene: SCNScene {
                 rimNodes[i].position = wheel.position
                 rimNodes[i].isHidden = detached
             }
+            if i < suspensionNodes.count { suspensionNodes[i].isHidden = detached }
         }
         for (i, marker) in nodeMarkers.enumerated() where i < physics.nodes.count {
             let p = physics.nodes[i].position
@@ -472,6 +489,7 @@ final class GameScene: SCNScene {
         body.childNodes.forEach { $0.removeFromParentNode() }
         wheelNodes.removeAll()
         rimNodes.removeAll()
+        suspensionNodes.removeAll()
         bumperNodes.removeAll()
         doorPanels.removeAll()
         bodyPanels.removeAll()
@@ -493,6 +511,7 @@ final class GameScene: SCNScene {
         lastTime = 0
         body.position = .zero
         bodyMesh.geometry = makeFlexbodyGeometry()
+        meshRefreshAccumulator = 0
         for (group, panel) in bodyPanels {
             let indices: [Int] = group == .hood ? Array(0...9) : [10,11,12,13,14,25,26,27,28,29,40,41,42,43,44,55,56,57,58,59]
             let points = indices.map { physics.nodes[$0].position }
@@ -521,6 +540,7 @@ final class GameScene: SCNScene {
                 rimNodes[i].position = wheel.position
                 rimNodes[i].isHidden = false
             }
+            if i < suspensionNodes.count { suspensionNodes[i].isHidden = false }
         }
         for (i, marker) in nodeMarkers.enumerated() where i < physics.nodes.count {
             let p = physics.nodes[i].position
