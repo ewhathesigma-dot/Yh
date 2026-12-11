@@ -467,4 +467,33 @@ final class HellcatBeamSolver {
             }
         }
     }
+
+    // Internal append operations used by the optional cabin attachment.
+    // Existing chassis nodes and beams are left untouched.
+    func appendNodeDirect(_ node: SimNode) -> Int32 {
+        nodes.append(node)
+        scratchPos.append(.zero)
+        scratchVel.append(.zero)
+        scratchForce.append(.zero)
+        return Int32(nodes.count - 1)
+    }
+
+    func appendBeamDirect(
+        _ a: Int32, _ b: Int32,
+        stiffness: Float, damping: Float,
+        yieldStrain: Float, breakStrain: Float
+    ) {
+        guard a >= 0, b >= 0, a != b,
+              Int(a) < nodes.count, Int(b) < nodes.count else { return }
+        let length = simd_distance(nodes[Int(a)].position, nodes[Int(b)].position)
+        guard length > 0.0001 else { return }
+        beams.append(SimBeam(
+            nodeA: a, nodeB: b,
+            restLength: length, originalRestLength: length,
+            stiffness: stiffness, damping: damping,
+            yieldStrain: yieldStrain, deformRate: 0.22,
+            maxPlasticRatio: 0.45, breakStrain: breakStrain,
+            breakGroup: "interior", kind: .structural
+        ))
+    }
 }
