@@ -12,7 +12,13 @@ targets:
     type: application
     platform: iOS
     sources:
-      - path: Sources
+      - path: Sources/YhApp.swift
+      - path: Sources/ContentView.swift
+      - path: Sources/GameScene.swift
+      - path: Sources/HellcatBeamSolver.swift
+      - path: Sources/HellcatInterior.swift
+      - path: Sources/VehiclePhysics.swift
+      - path: Sources/VehicleBuilder.swift
     info:
       properties:
         CFBundleDisplayName: Yh Crash Lab
