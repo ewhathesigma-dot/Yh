@@ -181,6 +181,15 @@ final class GameScene: SCNScene {
             bumperNodes[group] = bumperNode
         }
 
+        for (group, side) in [(PartGroup.doorLeft, -1.0 as Float), (.doorRight, 1.0)] {
+            let panel = SCNBox(width: 0.075, height: 0.46, length: 0.88, chamferRadius: 0.035)
+            panel.firstMaterial = paint
+            let panelNode = SCNNode(geometry: panel)
+            panelNode.position = SCNVector3(side * 0.94, 0.88, 0.1)
+            body.addChildNode(panelNode)
+            doorPanels[group] = panelNode
+        }
+
         for x: Float in [-0.93, 0.93] {
             for z: Float in [-1.18, 1.18] {
                 let tire = SCNTorus(ringRadius: 0.31, pipeRadius: 0.12)
@@ -329,10 +338,22 @@ final class GameScene: SCNScene {
             node.position = SCNVector3(p.x, p.y, p.z)
             node.isHidden = physics.detachedGroups.contains(group)
         }
+        for (group, panel) in doorPanels {
+            let indices = group == .doorLeft ? Array(70...73) : Array(74...77)
+            let points = indices.map { physics.nodes[$0].position }
+            let center = points.reduce(SIMD3<Float>.zero, +) / Float(points.count)
+            panel.position = SCNVector3(center.x, center.y, center.z)
+            panel.isHidden = physics.detachedGroups.contains(group)
+        }
         for (i, wheel) in wheelNodes.enumerated() where 60 + i < physics.nodes.count {
             let p = physics.nodes[60 + i].position
             wheel.position = SCNVector3(p.x, p.y, p.z)
-            if i < rimNodes.count { rimNodes[i].position = wheel.position }
+            let detached = i < wheelGroups.count && physics.detachedGroups.contains(wheelGroups[i])
+            wheel.isHidden = detached
+            if i < rimNodes.count {
+                rimNodes[i].position = wheel.position
+                rimNodes[i].isHidden = detached
+            }
         }
         for (i, marker) in nodeMarkers.enumerated() where i < physics.nodes.count {
             let p = physics.nodes[i].position
@@ -395,8 +416,11 @@ final class GameScene: SCNScene {
         shakeStrength = max(shakeStrength, strength)
         if time - lastHapticTime > 0.28 {
             lastHapticTime = time
-            haptic.impactOccurred(intensity: CGFloat(min(max(strength, 0.15), 1)))
-            haptic.prepare()
+            let intensity = CGFloat(min(max(strength, 0.15), 1))
+            DispatchQueue.main.async { [weak self] in
+                self?.haptic.impactOccurred(intensity: intensity)
+                self?.haptic.prepare()
+            }
         }
     }
 
@@ -423,6 +447,7 @@ final class GameScene: SCNScene {
         wheelNodes.removeAll()
         rimNodes.removeAll()
         bumperNodes.removeAll()
+        doorPanels.removeAll()
         nodeMarkers.forEach { $0.removeFromParentNode() }
         beamLines.forEach { $0.removeFromParentNode() }
         nodeMarkers.removeAll()
@@ -447,10 +472,21 @@ final class GameScene: SCNScene {
             node.position = SCNVector3(p.x,p.y,p.z)
             node.isHidden = false
         }
+        for (group, panel) in doorPanels {
+            let indices = group == .doorLeft ? Array(70...73) : Array(74...77)
+            let points = indices.map { physics.nodes[$0].position }
+            let center = points.reduce(SIMD3<Float>.zero, +) / Float(points.count)
+            panel.position = SCNVector3(center.x,center.y,center.z)
+            panel.isHidden = false
+        }
         for (i, wheel) in wheelNodes.enumerated() where 60 + i < physics.nodes.count {
             let p = physics.nodes[60 + i].position
             wheel.position = SCNVector3(p.x,p.y,p.z)
-            if i < rimNodes.count { rimNodes[i].position = wheel.position }
+            wheel.isHidden = false
+            if i < rimNodes.count {
+                rimNodes[i].position = wheel.position
+                rimNodes[i].isHidden = false
+            }
         }
         for (i, marker) in nodeMarkers.enumerated() where i < physics.nodes.count {
             let p = physics.nodes[i].position
