@@ -33,83 +33,41 @@ jobs:
           retention-days: 14
 
   iphone-ipa:
-    name: Archive and export signed iPhone IPA
+    name: Package unsigned iPhone IPA for SideStore
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
-      - name: Check signing configuration
-        id: signing
-        env:
-          P12: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
-          PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
-          TEAM: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          if [ -n "$P12" ] && [ -n "$PASSWORD" ] && [ -n "$PROFILE" ] && [ -n "$TEAM" ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            echo "IPA export skipped: required Apple signing secrets are not configured."
-          fi
       - name: Check out repository
-        if: steps.signing.outputs.ready == 'true'
         uses: actions/checkout@v4
       - name: Install XcodeGen
-        if: steps.signing.outputs.ready == 'true'
         run: brew install xcodegen
       - name: Generate Xcode project
-        if: steps.signing.outputs.ready == 'true'
         run: xcodegen generate
-      - name: Install signing certificate and provisioning profile
-        if: steps.signing.outputs.ready == 'true'
-        env:
-          P12_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
-          P12_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+      - name: Build for physical iPhone (unsigned)
         run: |
           set -euo pipefail
-          KEYCHAIN="$RUNNER_TEMP/ios-build.keychain-db"
-          security create-keychain -p "$P12_PASSWORD" "$KEYCHAIN"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN"
-          security unlock-keychain -p "$P12_PASSWORD" "$KEYCHAIN"
-          echo "$P12_BASE64" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
-          security import "$RUNNER_TEMP/certificate.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$P12_PASSWORD" "$KEYCHAIN"
-          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
-          echo "$PROFILE_BASE64" | base64 --decode > "$RUNNER_TEMP/profile.mobileprovision"
-          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print UUID' /dev/stdin < <(security cms -D -i "$RUNNER_TEMP/profile.mobileprovision"))
-          cp "$RUNNER_TEMP/profile.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
-          echo "PROFILE_UUID=$PROFILE_UUID" >> "$GITHUB_ENV"
-      - name: Archive for iPhone
-        if: steps.signing.outputs.ready == 'true'
-        env:
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          set -euo pipefail
-          xcodebuild -project Yh.xcodeproj -scheme Yh -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Yh.xcarchive" archive DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Development" PROVISIONING_PROFILE="$PROFILE_UUID" PRODUCT_BUNDLE_IDENTIFIER=com.ewhathesigma.yh
-      - name: Export signed IPA
-        if: steps.signing.outputs.ready == 'true'
-        env:
-          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: |
-          set -euo pipefail
-          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-          <key>method</key><string>development</string>
-          <key>signingStyle</key><string>manual</string>
-          <key>teamID</key><string>$TEAM_ID</string>
-          <key>provisioningProfiles</key><dict><key>com.ewhathesigma.yh</key><string>$PROFILE_UUID</string></dict>
-          </dict></plist>
-          EOF
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Yh.xcarchive" -exportPath "$RUNNER_TEMP/ipa" -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
-          test -f "$RUNNER_TEMP/ipa/Yh.ipa"
-      - name: Upload signed iPhone IPA
-        if: steps.signing.outputs.ready == 'true'
+          xcodebuild \
+            -project Yh.xcodeproj \
+            -scheme Yh \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData-iPhone" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          APP_PATH="$RUNNER_TEMP/DerivedData-iPhone/Build/Products/Release-iphoneos/Yh.app"
+          test -d "$APP_PATH"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          ditto "$APP_PATH" "$RUNNER_TEMP/ipa/Payload/Yh.app"
+          (cd "$RUNNER_TEMP/ipa" && /usr/bin/zip -qry "$RUNNER_TEMP/Yh-Crash-Lab-SideStore.ipa" Payload)
+          test -s "$RUNNER_TEMP/Yh-Crash-Lab-SideStore.ipa"
+      - name: Upload SideStore IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Yh-Crash-Lab-iPhone-IPA
-          path: ${{ runner.temp }}/ipa/*.ipa
+          name: Yh-Crash-Lab-SideStore-IPA
+          path: ${{ runner.temp }}/Yh-Crash-Lab-SideStore.ipa
           if-no-files-found: error
           retention-days: 14
