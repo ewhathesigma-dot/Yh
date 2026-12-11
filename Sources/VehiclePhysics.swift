@@ -1,0 +1,133 @@
+import Foundation
+import simd
+
+enum SurfaceTag: UInt8 {
+    case steel, rubber, glass
+}
+
+enum PartGroup: Int, CaseIterable {
+    case chassis, bumperFront, bumperRear, hood, doorLeft, doorRight, roof, wheelFL, wheelFR, wheelRL, wheelRR
+}
+
+struct PhysicsNode {
+    var position: SIMD3<Float>
+    var velocity: SIMD3<Float> = .zero
+    var inverseMass: Float
+    var surface: SurfaceTag
+    var group: PartGroup
+    var isWheelContact: Bool = false
+}
+
+struct PhysicsBeam {
+    let a: Int
+    let b: Int
+    var restLength: Float
+    let stiffness: Float
+    let damping: Float
+    let yieldStrain: Float
+    let breakStrain: Float
+    let group: PartGroup
+    var broken = false
+    var stress: Float = 0
+}
+
+final class VehiclePhysics {
+    private(set) var nodes: [PhysicsNode]
+    private(set) var beams: [PhysicsBeam]
+    private(set) var bentCentimeters: Float = 0
+    private(set) var brokenCount = 0
+    private(set) var detachedGroups: Set<PartGroup> = []
+    var gravity = SIMD3<Float>(0, -9.81, 0)
+    var groundHeight: Float = 0
+    var substeps = 20
+    private var forces: [SIMD3<Float>]
+    private let fixedStep: Float = 1.0 / 60.0
+
+    init(nodes: [PhysicsNode], beams: [PhysicsBeam]) {
+        self.nodes = nodes
+        self.beams = beams
+        self.forces = Array(repeating: .zero, count: nodes.count)
+    }
+
+    func step(frameDelta: Float, throttle: Float, steering: Float) {
+        let frame = min(max(frameDelta, 0), 1.0 / 20.0)
+        let count = max(1, min(substeps, 24))
+        let dt = min(frame, fixedStep) / Float(count)
+        guard dt > 0 else { return }
+
+        for _ in 0..<count {
+            forces = Array(repeating: .zero, count: nodes.count)
+            for i in nodes.indices where nodes[i].inverseMass > 0 {
+                forces[i] = gravity / nodes[i].inverseMass
+            }
+
+            // Low-speed drive force is applied to the chassis; no SceneKit objects enter this loop.
+            let drive = SIMD3<Float>(steering * 900, 0, throttle * 2200)
+            for i in nodes.indices where nodes[i].group == .chassis {
+                forces[i] += drive / Float(max(1, nodes.count / 3))
+            }
+
+            for index in beams.indices {
+                if beams[index].broken { continue }
+                let beam = beams[index]
+                if detachedGroups.contains(beam.group) { continue }
+                let delta = nodes[beam.b].position - nodes[beam.a].position
+                let length = simd_length(delta)
+                guard length > 0.0001 else { continue }
+                let direction = delta / length
+                let relativeSpeed = simd_dot(nodes[beam.b].velocity - nodes[beam.a].velocity, direction)
+                let extension = length - beam.restLength
+                let forceMagnitude = beam.stiffness * extension + beam.damping * relativeSpeed
+                let force = direction * forceMagnitude
+                forces[beam.a] += force
+                forces[beam.b] -= force
+                let strain = abs(extension) / max(beam.restLength, 0.001)
+                beams[index].stress = min(1, strain / max(beam.breakStrain, 0.001))
+
+                if strain > beam.breakStrain {
+                    beams[index].broken = true
+                    brokenCount += 1
+                } else if strain > beam.yieldStrain {
+                    // Plasticity only after a meaningful strain threshold.
+                    let plasticStep = extension * 0.015
+                    beams[index].restLength += plasticStep
+                    bentCentimeters += abs(plasticStep) * 100
+                }
+            }
+
+            for i in nodes.indices where nodes[i].inverseMass > 0 {
+                var node = nodes[i]
+                node.velocity += forces[i] * node.inverseMass * dt
+                node.velocity *= 0.999
+                node.position += node.velocity * dt
+                if node.isWheelContact && node.position.y < groundHeight + 0.12 {
+                    node.position.y = groundHeight + 0.12
+                    if node.velocity.y < 0 { node.velocity.y = 0 }
+                }
+                nodes[i] = node
+            }
+        }
+    }
+
+    func detach(_ group: PartGroup) {
+        guard group != .chassis else { return }
+        detachedGroups.insert(group)
+        for i in beams.indices where beams[i].group == group {
+            if !beams[i].broken {
+                beams[i].broken = true
+                brokenCount += 1
+            }
+        }
+        // Node velocities are deliberately untouched: detached pieces retain momentum.
+    }
+
+    func resetDamage() {
+        detachedGroups.removeAll()
+        brokenCount = 0
+        bentCentimeters = 0
+        for i in beams.indices {
+            beams[i].broken = false
+            beams[i].stress = 0
+        }
+    }
+}
