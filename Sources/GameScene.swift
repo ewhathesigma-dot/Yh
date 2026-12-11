@@ -2,293 +2,233 @@ import SceneKit
 import UIKit
 import simd
 
-enum GraphicsQuality: String, CaseIterable {
-    case high = "HIGH"
-    case low = "LOW"
+enum HellcatGraphicsQuality {
+    case high, low
 }
 
+/// SceneKit presentation layer for HellcatBeamSolver. The solver remains unchanged:
+/// this class only reads its nodes, beams and telemetry and forwards control input.
 final class GameScene: SCNScene {
-    private(set) var model: VehicleModel
-    private(set) var physics: VehiclePhysics
-    private let body = SCNNode()
-    private let bodyMesh = SCNNode()
+    let solver = HellcatBeamSolver()
+    private let vehicleRoot = SCNNode()
+    private let bodyNode = SCNNode()
     private let debugRoot = SCNNode()
-    private var nodeMarkers: [SCNNode] = []
-    private var beamLines: [SCNNode] = []
-    private var wheelNodes: [SCNNode] = []
-    private var rimNodes: [SCNNode] = []
-    private var suspensionNodes: [SCNNode] = []
-    private var bumperNodes: [PartGroup: SCNNode] = [:]
-    private var doorPanels: [PartGroup: SCNNode] = [:]
-    private var bodyPanels: [PartGroup: SCNNode] = [:]
-    private let wheelGroups: [PartGroup] = [.wheelFL, .wheelFR, .wheelRL, .wheelRR]
-    private var lastTime: TimeInterval = 0
-    private var meshRefreshAccumulator: TimeInterval = 0
-    private var lastImpactTime: TimeInterval = 0
-    private var lastHapticTime: TimeInterval = 0
-    private var shakeStrength: Float = 0
-    private var shakeClock: Float = 0
-    private var sparkGeneration = 0
-    private var dustGeneration = 0
-    private let sparkEmitter = SCNNode()
-    private let dustEmitter = SCNNode()
-    private let wheelDustEmitter = SCNNode()
-    private let sparkParticles = SCNParticleSystem()
-    private let dustParticles = SCNParticleSystem()
-    private let wheelDustParticles = SCNParticleSystem()
-    private let haptic = UIImpactFeedbackGenerator(style: .heavy)
     private let cameraNode = SCNNode()
-    private var cameraBasePosition = SCNVector3(5, 4.2, 7)
-    private var sunLight: SCNLight?
-    private var ambientLight: SCNLight?
-    private(set) var graphicsQuality: GraphicsQuality = .high
-    var showNodes = false
+    private let sun = SCNLight()
+    private let ambient = SCNLight()
+    private var bodyMaterial = SCNMaterial()
+    private var tireNodes: [SCNNode] = []
+    private var wheelNodeIndices = [82, 92, 102, 112]
+    private var nodeMarkers: [SCNNode] = []
+    private var beamNodes: [SCNNode] = []
+    private let dustEmitter = SCNNode()
+    private let dust = SCNParticleSystem()
+    private let sparksEmitter = SCNNode()
+    private let sparks = SCNParticleSystem()
+    private let haptics = UIImpactFeedbackGenerator(style: .heavy)
+    private var previousTime: TimeInterval = 0
+    private var previousPeakImpact: Float = 0
+    private var lastFXTime: TimeInterval = 0
+    private var shake: Float = 0
+    private var shakePhase: Float = 0
+    private var cameraMode = 0
+    private var quality: HellcatGraphicsQuality = .high
+    private var lastSkinUpdate: TimeInterval = 0
+
     var throttle: Float = 0
-    var steering: Float = 0
     var brake: Float = 0
-    var alternateCamera = false
-    lazy var ticker = SceneTicker(scene: self)
+    var steering: Float = 0
+    var showNodes = false
+    lazy var ticker = HellcatSceneTicker(scene: self)
 
     override init() {
-        model = .bmwM3
-        physics = VehicleBuilder.make(.bmwM3)
         super.init()
         setupWorld()
         setupVehicle()
         setupDebug()
-        setupEffects()
+        setupParticles()
         configureGraphics(.high)
-        haptic.prepare()
+        haptics.prepare()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    private func material(_ color: UIColor, roughness: CGFloat, metalness: CGFloat = 0) -> SCNMaterial {
+        let result = SCNMaterial()
+        result.lightingModel = .physicallyBased
+        result.diffuse.contents = color
+        result.roughness.contents = roughness
+        result.metalness.contents = metalness
+        return result
+    }
+
     private func setupWorld() {
-        let sky = makeDaylightGradient()
+        let sky = UIGraphicsImageRenderer(size: CGSize(width: 512, height: 256)).image { ctx in
+            let colors = [UIColor(red: 0.10, green: 0.25, blue: 0.48, alpha: 1).cgColor,
+                          UIColor(red: 0.48, green: 0.69, blue: 0.82, alpha: 1).cgColor,
+                          UIColor(red: 0.82, green: 0.84, blue: 0.80, alpha: 1).cgColor] as CFArray
+            let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors,
+                                      locations: [0, 0.62, 1])!
+            ctx.cgContext.drawLinearGradient(gradient, start: .zero,
+                                             end: CGPoint(x: 0, y: 256), options: [])
+        }
         background.contents = sky
         lightingEnvironment.contents = sky
-        lightingEnvironment.intensity = 0.72
-        fogColor = UIColor(red: 0.66, green: 0.76, blue: 0.83, alpha: 1)
+        lightingEnvironment.intensity = 0.8
+        fogColor = UIColor(red: 0.62, green: 0.72, blue: 0.78, alpha: 1)
         fogStartDistance = 24
-        fogEndDistance = 95
-        fogDensityExponent = 1.15
+        fogEndDistance = 100
+        fogDensityExponent = 1.1
 
-        let ground = SCNFloor()
-        ground.reflectivity = 0.06
-        ground.firstMaterial = material(UIColor(white: 0.15, alpha: 1), roughness: 0.96, metallic: 0.02)
-        rootNode.addChildNode(SCNNode(geometry: ground))
+        let floor = SCNFloor()
+        floor.reflectivity = 0.08
+        floor.firstMaterial = material(UIColor(white: 0.16, alpha: 1), roughness: 0.94, metalness: 0.04)
+        rootNode.addChildNode(SCNNode(geometry: floor))
 
-        let sun = SCNLight()
         sun.type = .directional
-        sun.intensity = 1150
+        sun.intensity = 1250
         sun.castsShadow = true
-        sun.shadowColor = UIColor.black.withAlphaComponent(0.32)
-        sun.shadowRadius = 5
-        sun.shadowBias = 1.5
-        sunLight = sun
-        let light = SCNNode()
-        light.light = sun
-        light.eulerAngles = SCNVector3(-0.8, 0.4, 0)
-        rootNode.addChildNode(light)
+        sun.shadowColor = UIColor.black.withAlphaComponent(0.35)
+        sun.shadowRadius = 4
+        let sunNode = SCNNode()
+        sunNode.light = sun
+        sunNode.eulerAngles = SCNVector3(-0.82, 0.42, 0)
+        rootNode.addChildNode(sunNode)
 
-        let fill = SCNLight()
-        fill.type = .ambient
-        fill.intensity = 260
-        fill.color = UIColor(red: 0.70, green: 0.78, blue: 1, alpha: 1)
-        ambientLight = fill
-        let fillNode = SCNNode()
-        fillNode.light = fill
-        rootNode.addChildNode(fillNode)
+        ambient.type = .ambient
+        ambient.intensity = 260
+        ambient.color = UIColor(red: 0.72, green: 0.80, blue: 1, alpha: 1)
+        let ambientNode = SCNNode()
+        ambientNode.light = ambient
+        rootNode.addChildNode(ambientNode)
 
         let camera = SCNCamera()
         camera.fieldOfView = 58
         camera.wantsHDR = true
         cameraNode.camera = camera
-        cameraNode.position = cameraBasePosition
-        cameraNode.look(at: SCNVector3(0, 0.8, 0))
+        cameraNode.position = SCNVector3(5.8, 4.1, -7.2)
+        cameraNode.look(at: SCNVector3(0, 0.85, 0))
         rootNode.addChildNode(cameraNode)
 
-        let ramp = SCNBox(width: 3, height: 0.22, length: 2.4, chamferRadius: 0.04)
-        ramp.firstMaterial = material(.darkGray, roughness: 0.88)
-        let rampNode = SCNNode(geometry: ramp)
-        rampNode.position = SCNVector3(0, 0.12, -5)
-        rampNode.eulerAngles.x = -0.12
-        rampNode.castsShadow = true
-        rootNode.addChildNode(rampNode)
+        let lane = SCNBox(width: 8, height: 0.025, length: 100, chamferRadius: 0)
+        lane.firstMaterial = material(UIColor(white: 0.12, alpha: 1), roughness: 0.95)
+        let laneNode = SCNNode(geometry: lane)
+        laneNode.position = SCNVector3(0, 0.005, 0)
+        rootNode.addChildNode(laneNode)
 
-        let barrier = SCNBox(width: 4.2, height: 1.55, length: 0.4, chamferRadius: 0.06)
-        barrier.firstMaterial = material(UIColor(white: 0.72, alpha: 1), roughness: 0.78, metallic: 0.18)
-        let barrierNode = SCNNode(geometry: barrier)
-        barrierNode.position = SCNVector3(0, 0.78, 4.25)
-        barrierNode.castsShadow = true
-        rootNode.addChildNode(barrierNode)
-    }
-
-    private func makeDaylightGradient() -> UIImage {
-        let size = CGSize(width: 512, height: 256)
-        return UIGraphicsImageRenderer(size: size).image { context in
-            let colors = [
-                UIColor(red: 0.12, green: 0.34, blue: 0.62, alpha: 1).cgColor,
-                UIColor(red: 0.43, green: 0.68, blue: 0.86, alpha: 1).cgColor,
-                UIColor(red: 0.84, green: 0.88, blue: 0.86, alpha: 1).cgColor
-            ] as CFArray
-            let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.62, 1])!
-            context.cgContext.drawLinearGradient(gradient, start: .zero, end: CGPoint(x: 0, y: size.height), options: [])
+        for x: Float in [-3, 3] {
+            let stripe = SCNBox(width: 0.035, height: 0.03, length: 100, chamferRadius: 0)
+            stripe.firstMaterial = material(.white, roughness: 0.8)
+            let stripeNode = SCNNode(geometry: stripe)
+            stripeNode.position = SCNVector3(x, 0.025, 0)
+            rootNode.addChildNode(stripeNode)
         }
     }
 
     private func setupVehicle() {
-        let paintColor = model == .bmwM3
-            ? UIColor(red: 0.035, green: 0.16, blue: 0.42, alpha: 1)
-            : UIColor(red: 0.08, green: 0.32, blue: 0.82, alpha: 1)
-        let paint = material(paintColor, roughness: 0.2, metallic: 0.82)
-        let trim = material(UIColor(white: 0.055, alpha: 1), roughness: 0.78, metallic: 0.12)
-        let glass = material(UIColor(red: 0.10, green: 0.19, blue: 0.26, alpha: 0.86), roughness: 0.08, metallic: 0.32)
+        bodyMaterial = material(UIColor(red: 0.035, green: 0.12, blue: 0.42, alpha: 1),
+                                roughness: 0.19, metalness: 0.88)
+        bodyNode.geometry = makeFlexbody()
+        bodyNode.geometry?.firstMaterial = bodyMaterial
+        bodyNode.geometry?.firstMaterial?.isDoubleSided = true
+        vehicleRoot.addChildNode(bodyNode)
+
+        let glass = material(UIColor(red: 0.08, green: 0.16, blue: 0.22, alpha: 0.78),
+                             roughness: 0.09, metalness: 0.35)
         glass.transparency = 0.78
-        glass.isDoubleSided = true
-        let rubber = material(.black, roughness: 0.98, metallic: 0.0)
-        let rimMaterial = material(UIColor(white: 0.62, alpha: 1), roughness: 0.24, metallic: 0.94)
-        let suspensionMaterial = material(UIColor(white: 0.48, alpha: 1), roughness: 0.34, metallic: 0.92)
-
-        bodyMesh.geometry = makeFlexbodyGeometry()
-        bodyMesh.geometry?.firstMaterial = paint
-        body.addChildNode(bodyMesh)
-
-        let cabin = SCNBox(width: 1.45, height: 0.62, length: 1.7, chamferRadius: 0.15)
+        let cabin = SCNBox(width: 1.36, height: 0.48, length: 1.58, chamferRadius: 0.12)
         cabin.firstMaterial = glass
         let cabinNode = SCNNode(geometry: cabin)
-        cabinNode.position = SCNVector3(0, 1.62, 0.15)
-        cabinNode.castsShadow = true
-        body.addChildNode(cabinNode)
+        cabinNode.position = SCNVector3(0, 1.53, -0.02)
+        vehicleRoot.addChildNode(cabinNode)
 
-        let hoodGeometry = SCNBox(width: 1.68, height: 0.07, length: 0.86, chamferRadius: 0.055)
-        hoodGeometry.firstMaterial = paint
-        let hoodNode = SCNNode(geometry: hoodGeometry)
-        hoodNode.position = SCNVector3(0, 1.47, -1.08)
-        body.addChildNode(hoodNode)
-        bodyPanels[.hood] = hoodNode
-
-        let roofGeometry = SCNBox(width: 1.48, height: 0.07, length: 1.15, chamferRadius: 0.07)
-        roofGeometry.firstMaterial = paint
-        let roofNode = SCNNode(geometry: roofGeometry)
-        roofNode.position = SCNVector3(0, 1.96, 0.18)
-        body.addChildNode(roofNode)
-        bodyPanels[.roof] = roofNode
-
-        if model == .bmwM3 {
-            for x: Float in [-0.19, 0.19] {
-                let grille = SCNBox(width: 0.24, height: 0.34, length: 0.055, chamferRadius: 0.035)
-                grille.firstMaterial = trim
-                let grilleNode = SCNNode(geometry: grille)
-                grilleNode.position = SCNVector3(x, 0.78, -1.62)
-                body.addChildNode(grilleNode)
-            }
-            for x: Float in [-0.58, 0.58] {
-                let lamp = SCNBox(width: 0.38, height: 0.13, length: 0.06, chamferRadius: 0.05)
-                lamp.firstMaterial = material(.white, roughness: 0.16, metallic: 0.1)
-                let lampNode = SCNNode(geometry: lamp)
-                lampNode.position = SCNVector3(x, 1.05, -1.61)
-                body.addChildNode(lampNode)
-            }
-        }
-
-        for (group, nodeIndex, z) in [(PartGroup.bumperFront, 66, -1.92), (.bumperRear, 69, 1.92)] {
-            let bumper = SCNBox(width: 1.82, height: 0.22, length: 0.22, chamferRadius: 0.06)
+        let trim = material(UIColor(white: 0.035, alpha: 1), roughness: 0.82, metalness: 0.08)
+        for z: Float in [-2.43, 2.43] {
+            let bumper = SCNBox(width: 1.78, height: 0.20, length: 0.18, chamferRadius: 0.04)
             bumper.firstMaterial = trim
-            let bumperNode = SCNNode(geometry: bumper)
-            bumperNode.position = SCNVector3(physics.nodes[nodeIndex].position.x, physics.nodes[nodeIndex].position.y, z)
-            body.addChildNode(bumperNode)
-            bumperNodes[group] = bumperNode
+            let node = SCNNode(geometry: bumper)
+            node.position = SCNVector3(0, 0.48, z)
+            vehicleRoot.addChildNode(node)
         }
 
-        for (group, side) in [(PartGroup.doorLeft, -1.0 as Float), (.doorRight, 1.0)] {
-            let panel = SCNBox(width: 0.075, height: 0.46, length: 0.88, chamferRadius: 0.035)
-            panel.firstMaterial = paint
-            let panelNode = SCNNode(geometry: panel)
-            panelNode.position = SCNVector3(side * 0.94, 0.88, 0.1)
-            body.addChildNode(panelNode)
-            doorPanels[group] = panelNode
+        let rubber = material(UIColor(white: 0.025, alpha: 1), roughness: 0.98)
+        let rim = material(UIColor(white: 0.65, alpha: 1), roughness: 0.22, metalness: 0.96)
+        for index in 0..<4 {
+            let tire = SCNTorus(ringRadius: 0.285, pipeRadius: 0.105)
+            tire.firstMaterial = rubber
+            let wheel = SCNNode(geometry: tire)
+            wheel.eulerAngles.y = .pi / 2
+            let p = solver.nodes[wheelNodeIndices[index]].position
+            wheel.position = SCNVector3(p.x, p.y, p.z)
+            vehicleRoot.addChildNode(wheel)
+            tireNodes.append(wheel)
+
+            let hub = SCNCylinder(radius: 0.17, height: 0.10)
+            hub.firstMaterial = rim
+            let hubNode = SCNNode(geometry: hub)
+            hubNode.eulerAngles.z = .pi / 2
+            hubNode.position = wheel.position
+            vehicleRoot.addChildNode(hubNode)
         }
-
-        for x: Float in [-0.93, 0.93] {
-            for z: Float in [-1.18, 1.18] {
-                let tire = SCNTorus(ringRadius: 0.31, pipeRadius: 0.12)
-                tire.firstMaterial = rubber
-                let wheel = SCNNode(geometry: tire)
-                wheel.position = SCNVector3(x, 0.31, z)
-                wheel.eulerAngles.y = .pi / 2
-                body.addChildNode(wheel)
-                wheelNodes.append(wheel)
-
-                let rim = SCNCylinder(radius: 0.205, height: 0.095)
-                rim.firstMaterial = rimMaterial
-                let rimNode = SCNNode(geometry: rim)
-                rimNode.position = wheel.position
-                rimNode.eulerAngles.z = .pi / 2
-                body.addChildNode(rimNode)
-                rimNodes.append(rimNode)
-
-                let strut = SCNCylinder(radius: 0.038, height: 0.48)
-                strut.firstMaterial = suspensionMaterial
-                let strutNode = SCNNode(geometry: strut)
-                strutNode.position = SCNVector3(x * 0.78, 0.68, z)
-                strutNode.eulerAngles.z = x < 0 ? -0.16 : 0.16
-                body.addChildNode(strutNode)
-                suspensionNodes.append(strutNode)
-            }
-        }
-        rootNode.addChildNode(body)
+        rootNode.addChildNode(vehicleRoot)
     }
 
-    private func makeFlexbodyGeometry() -> SCNGeometry {
-        let simdVertices = physics.nodes.prefix(60).map(\.position)
-        let vertices = simdVertices.map { SCNVector3($0.x, $0.y, $0.z) }
+    /// The outer eight nodes of each of the nine solver stations are the flexbody skin.
+    /// Faces are rebuilt from current node positions and normals are recalculated per refresh.
+    private func makeFlexbody() -> SCNGeometry {
+        let verticesSIMD = (0..<9).flatMap { station in
+            (0..<8).map { solver.nodes[station * 9 + $0].position }
+        }
         var indices: [Int32] = []
-        func grid(_ x: Int, _ y: Int, _ z: Int) -> Int32 { Int32((z * 3 + y) * 5 + x) }
-        func quad(_ a: Int32, _ b: Int32, _ c: Int32, _ d: Int32) {
-            indices += [a,b,c, a,c,d]
+        for station in 0..<8 {
+            for ringIndex in 0..<8 {
+                let next = (ringIndex + 1) % 8
+                let a = Int32(station * 8 + ringIndex)
+                let b = Int32(station * 8 + next)
+                let c = Int32((station + 1) * 8 + next)
+                let d = Int32((station + 1) * 8 + ringIndex)
+                indices += [a, b, c, a, c, d]
+            }
         }
-        for z in 0..<3 { for x in 0..<4 {
-            quad(grid(x,2,z), grid(x+1,2,z), grid(x+1,2,z+1), grid(x,2,z+1))
-            quad(grid(x,0,z), grid(x,0,z+1), grid(x+1,0,z+1), grid(x+1,0,z))
-        }}
-        for z in 0..<3 { for y in 0..<2 {
-            quad(grid(0,y,z), grid(0,y+1,z), grid(0,y+1,z+1), grid(0,y,z+1))
-            quad(grid(4,y,z), grid(4,y,z+1), grid(4,y+1,z+1), grid(4,y+1,z))
-        }}
-        for y in 0..<2 { for x in 0..<4 {
-            quad(grid(x,y,0), grid(x+1,y,0), grid(x+1,y+1,0), grid(x,y+1,0))
-            quad(grid(x,y,3), grid(x,y+1,3), grid(x+1,y+1,3), grid(x+1,y,3))
-        }}
+        for i in 1..<7 {
+            indices += [0, Int32(i + 1), Int32(i)]
+            let end = Int32(64)
+            indices += [end, end + Int32(i), end + Int32(i + 1)]
+        }
 
-        var normalSums = Array(repeating: SIMD3<Float>.zero, count: simdVertices.count)
+        var normalSums = Array(repeating: SIMD3<Float>.zero, count: verticesSIMD.count)
         for offset in stride(from: 0, to: indices.count, by: 3) {
-            let ia = Int(indices[offset]), ib = Int(indices[offset + 1]), ic = Int(indices[offset + 2])
-            let face = simd_cross(simdVertices[ib] - simdVertices[ia], simdVertices[ic] - simdVertices[ia])
-            normalSums[ia] += face
-            normalSums[ib] += face
-            normalSums[ic] += face
+            let a = Int(indices[offset]), b = Int(indices[offset + 1]), c = Int(indices[offset + 2])
+            let face = simd_cross(verticesSIMD[b] - verticesSIMD[a], verticesSIMD[c] - verticesSIMD[a])
+            normalSums[a] += face
+            normalSums[b] += face
+            normalSums[c] += face
         }
+        let vertices = verticesSIMD.map { SCNVector3($0.x, $0.y, $0.z) }
         let normals = normalSums.map { value -> SCNVector3 in
-            let n = simd_length_squared(value) > 0.000001 ? simd_normalize(value) : SIMD3<Float>(0, 1, 0)
+            let n = simd_length_squared(value) > 1e-8 ? simd_normalize(value) : SIMD3<Float>(0, 1, 0)
             return SCNVector3(n.x, n.y, n.z)
         }
+        let vertexSource = SCNGeometrySource(vertices: vertices)
+        let normalSource = SCNGeometrySource(normals: normals)
         let data = Data(bytes: indices, count: indices.count * MemoryLayout<Int32>.size)
-        let element = SCNGeometryElement(data: data, primitiveType: .triangles, primitiveCount: indices.count / 3, bytesPerIndex: MemoryLayout<Int32>.size)
-        return SCNGeometry(sources: [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals)], elements: [element])
+        let element = SCNGeometryElement(data: data, primitiveType: .triangles,
+                                         primitiveCount: indices.count / 3,
+                                         bytesPerIndex: MemoryLayout<Int32>.size)
+        return SCNGeometry(sources: [vertexSource, normalSource], elements: [element])
     }
 
     private func setupDebug() {
         rootNode.addChildNode(debugRoot)
-        nodeMarkers = physics.nodes.map { node in
-            let sphere = SCNSphere(radius: 0.035)
-            sphere.firstMaterial = material(.systemGreen, roughness: 0.5)
+        nodeMarkers = solver.nodes.map { node in
+            let sphere = SCNSphere(radius: 0.026)
+            sphere.firstMaterial = material(.systemGreen, roughness: 0.6)
             let marker = SCNNode(geometry: sphere)
             marker.position = SCNVector3(node.position.x, node.position.y, node.position.z)
             debugRoot.addChildNode(marker)
             return marker
         }
-        beamLines = physics.beams.map { _ in
+        beamNodes = solver.beams.map { _ in
             let line = SCNNode()
             debugRoot.addChildNode(line)
             return line
@@ -296,283 +236,154 @@ final class GameScene: SCNScene {
         debugRoot.isHidden = true
     }
 
-    private func setupEffects() {
-        sparkParticles.birthRate = 0
-        sparkParticles.particleLifeSpan = 0.42
-        sparkParticles.particleLifeSpanVariation = 0.2
-        sparkParticles.particleSize = 0.045
-        sparkParticles.particleSizeVariation = 0.035
-        sparkParticles.particleVelocity = 5.5
-        sparkParticles.particleVelocityVariation = 3
-        sparkParticles.particleColor = UIColor(red: 1, green: 0.62, blue: 0.16, alpha: 1)
-        sparkParticles.particleColorVariation = SCNVector4(0.1, 0.22, 0.12, 0)
-        sparkParticles.emitterShape = SCNSphere(radius: 0.12)
-        sparkParticles.isAffectedByGravity = true
-        sparkParticles.blendMode = .additive
-        sparkEmitter.addParticleSystem(sparkParticles)
-        rootNode.addChildNode(sparkEmitter)
-
-        dustParticles.birthRate = 0
-        dustParticles.particleLifeSpan = 1.25
-        dustParticles.particleLifeSpanVariation = 0.5
-        dustParticles.particleSize = 0.22
-        dustParticles.particleSizeVariation = 0.18
-        dustParticles.particleVelocity = 1.1
-        dustParticles.particleVelocityVariation = 0.8
-        dustParticles.particleColor = UIColor(white: 0.52, alpha: 0.42)
-        dustParticles.emitterShape = SCNSphere(radius: 0.2)
-        dustParticles.isAffectedByGravity = false
-        dustEmitter.addParticleSystem(dustParticles)
+    private func setupParticles() {
+        dust.particleLifeSpan = 1.1
+        dust.particleLifeSpanVariation = 0.35
+        dust.particleSize = 0.18
+        dust.particleSizeVariation = 0.12
+        dust.particleVelocity = 1.1
+        dust.particleVelocityVariation = 0.8
+        dust.particleColor = UIColor(white: 0.48, alpha: 0.42)
+        dust.isAffectedByGravity = false
+        dustEmitter.addParticleSystem(dust)
         rootNode.addChildNode(dustEmitter)
 
-        wheelDustParticles.birthRate = 0
-        wheelDustParticles.particleLifeSpan = 0.7
-        wheelDustParticles.particleLifeSpanVariation = 0.25
-        wheelDustParticles.particleSize = 0.12
-        wheelDustParticles.particleSizeVariation = 0.1
-        wheelDustParticles.particleVelocity = 0.65
-        wheelDustParticles.particleVelocityVariation = 0.35
-        wheelDustParticles.particleColor = UIColor(white: 0.45, alpha: 0.28)
-        wheelDustParticles.emitterShape = SCNSphere(radius: 0.14)
-        wheelDustParticles.isAffectedByGravity = false
-        wheelDustEmitter.addParticleSystem(wheelDustParticles)
-        rootNode.addChildNode(wheelDustEmitter)
+        sparks.particleLifeSpan = 0.38
+        sparks.particleSize = 0.035
+        sparks.particleSizeVariation = 0.025
+        sparks.particleVelocity = 4.5
+        sparks.particleVelocityVariation = 2.5
+        sparks.particleColor = UIColor(red: 1, green: 0.58, blue: 0.12, alpha: 1)
+        sparks.blendMode = .additive
+        sparks.isAffectedByGravity = true
+        sparksEmitter.addParticleSystem(sparks)
+        rootNode.addChildNode(sparksEmitter)
     }
 
-    func configureGraphics(_ quality: GraphicsQuality) {
-        graphicsQuality = quality
-        let high = quality == .high
-        sunLight?.castsShadow = high
-        sunLight?.shadowRadius = high ? 5 : 1
-        sunLight?.shadowMapSize = high ? CGSize(width: 2048, height: 2048) : CGSize(width: 512, height: 512)
-        sunLight?.shadowSampleCount = high ? 16 : 1
-        ambientLight?.intensity = high ? 260 : 340
-        lightingEnvironment.intensity = high ? 0.72 : 0.48
-        fogEndDistance = high ? 95 : 58
-        sparkParticles.particleSize = high ? 0.045 : 0.03
-        dustParticles.particleSize = high ? 0.22 : 0.15
-        wheelDustParticles.particleSize = high ? 0.12 : 0.08
+    func configureGraphics(_ value: HellcatGraphicsQuality) {
+        quality = value
+        let high = value == .high
+        sun.castsShadow = high
+        sun.shadowMapSize = high ? CGSize(width: 2048, height: 2048) : CGSize(width: 512, height: 512)
+        sun.shadowSampleCount = high ? 12 : 1
+        sun.shadowRadius = high ? 4 : 1
+        ambient.intensity = high ? 260 : 340
+        lightingEnvironment.intensity = high ? 0.8 : 0.48
+        fogEndDistance = high ? 100 : 58
     }
 
-    func update(deltaTime: TimeInterval) {
-        let dt = lastTime == 0 ? 1.0 / 60.0 : Float(min(max(deltaTime - lastTime, 0), 1.0 / 20.0))
-        lastTime = deltaTime
-        physics.step(frameDelta: dt, throttle: throttle, steering: steering, brake: brake)
+    func update(at time: TimeInterval) {
+        let dt = previousTime == 0 ? 1.0 / 60.0 : min(max(time - previousTime, 0), 1.0 / 20.0)
+        previousTime = time
+        solver.step(deltaTime: dt, throttle: throttle, brake: brake, steering: steering)
 
-        meshRefreshAccumulator += TimeInterval(dt)
-        let meshInterval: TimeInterval = graphicsQuality == .high ? 1.0 / 60.0 : 1.0 / 30.0
-        if meshRefreshAccumulator >= meshInterval {
-            bodyMesh.geometry = makeFlexbodyGeometry()
-            meshRefreshAccumulator = 0
+        let skinRate = quality == .high ? 1.0 / 60.0 : 1.0 / 30.0
+        if time - lastSkinUpdate >= skinRate {
+            bodyNode.geometry = makeFlexbody()
+            bodyNode.geometry?.firstMaterial = bodyMaterial
+            lastSkinUpdate = time
         }
-        for (group, node) in bumperNodes {
-            let centerIndex = group == .bumperFront ? 66 : 69
-            let p = physics.nodes[centerIndex].position
-            node.position = SCNVector3(p.x, p.y, p.z)
-            node.isHidden = physics.detachedGroups.contains(group)
+
+        for index in 0..<min(tireNodes.count, wheelNodeIndices.count) {
+            let p = solver.nodes[wheelNodeIndices[index]].position
+            tireNodes[index].position = SCNVector3(p.x, p.y, p.z)
         }
-        for (group, panel) in bodyPanels {
-            let indices: [Int] = group == .hood ? Array(0...9) : [10,11,12,13,14,25,26,27,28,29,40,41,42,43,44,55,56,57,58,59]
-            let points = indices.map { physics.nodes[$0].position }
-            let center = points.reduce(SIMD3<Float>.zero, +) / Float(points.count)
-            panel.position = SCNVector3(center.x, group == .roof ? center.y + 0.50 : 1.48, center.z)
-            panel.isHidden = physics.detachedGroups.contains(group)
-        }
-        for (group, panel) in doorPanels {
-            let indices = group == .doorLeft ? Array(70...73) : Array(74...77)
-            let points = indices.map { physics.nodes[$0].position }
-            let center = points.reduce(SIMD3<Float>.zero, +) / Float(points.count)
-            panel.position = SCNVector3(center.x, center.y, center.z)
-            panel.isHidden = physics.detachedGroups.contains(group)
-        }
-        for (i, wheel) in wheelNodes.enumerated() where 60 + i < physics.nodes.count {
-            let p = physics.nodes[60 + i].position
-            wheel.position = SCNVector3(p.x, p.y, p.z)
-            let detached = i < wheelGroups.count && physics.detachedGroups.contains(wheelGroups[i])
-            wheel.isHidden = detached
-            if i < rimNodes.count {
-                rimNodes[i].position = wheel.position
-                rimNodes[i].isHidden = detached
-            }
-            if i < suspensionNodes.count { suspensionNodes[i].isHidden = detached }
-        }
-        for (i, marker) in nodeMarkers.enumerated() where i < physics.nodes.count {
-            let p = physics.nodes[i].position
-            marker.position = SCNVector3(p.x, p.y, p.z)
-        }
+
         if showNodes {
-            for (i, line) in beamLines.enumerated() where i < physics.beams.count {
-                let beam = physics.beams[i]
-                line.geometry = beam.broken ? nil : lineGeometry(from: physics.nodes[beam.a].position, to: physics.nodes[beam.b].position,
-                    color: UIColor(red: CGFloat(beam.stress), green: CGFloat(1 - beam.stress), blue: 0.08, alpha: 1))
+            for i in nodeMarkers.indices {
+                let p = solver.nodes[i].position
+                nodeMarkers[i].position = SCNVector3(p.x, p.y, p.z)
+            }
+            for i in beamNodes.indices {
+                let beam = solver.beams[i]
+                if beam.isBroken {
+                    beamNodes[i].geometry = nil
+                } else {
+                    let a = solver.nodes[Int(beam.nodeA)].position
+                    let b = solver.nodes[Int(beam.nodeB)].position
+                    let stress = CGFloat(min(max(beam.currentStrain / max(beam.breakStrain, 0.001), 0), 1))
+                    beamNodes[i].geometry = lineGeometry(a, b,
+                        UIColor(red: stress, green: 1 - stress, blue: 0.06, alpha: 1))
+                }
             }
         }
         debugRoot.isHidden = !showNodes
 
-        if physics.impactPulse > 0.18 {
-            triggerCrashEffects(strength: physics.impactPulse, at: physics.impactPosition,
-                                surface: physics.impactSurface, time: deltaTime)
+        let peak = solver.telemetry.peakImpactSpeed
+        if peak > previousPeakImpact + 0.7 && time - lastFXTime > 0.18 {
+            previousPeakImpact = peak
+            lastFXTime = time
+            let p = solver.nodes.reduce(SIMD3<Float>.zero) { $0 + $1.position } / Float(max(1, solver.nodes.count))
+            dustEmitter.position = SCNVector3(p.x, p.y, p.z)
+            dust.birthRate = quality == .high ? 80 : 28
+            sparksEmitter.position = SCNVector3(p.x, p.y, p.z)
+            sparks.birthRate = quality == .high ? 75 : 24
+            shake = min(1, peak / 12)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
+                self?.dust.birthRate = 0
+                self?.sparks.birthRate = 0
+            }
+            haptics.impactOccurred(intensity: CGFloat(min(max(peak / 15, 0.15), 1)))
+            haptics.prepare()
         }
-        let rearWheel = physics.nodes.count > 62 ? physics.nodes[62].position : SIMD3<Float>.zero
-        wheelDustEmitter.position = SCNVector3(rearWheel.x, rearWheel.y, rearWheel.z)
-        wheelDustParticles.birthRate = (abs(throttle) > 0.72 || brake > 0.72)
-            ? (graphicsQuality == .high ? 22 : 8) : 0
 
-        if shakeStrength > 0.005 {
-            shakeClock += dt * 55
-            let decay = max(0, 1 - dt * 5.5)
-            shakeStrength *= decay
-            cameraNode.position = SCNVector3(
-                cameraBasePosition.x + sin(shakeClock) * shakeStrength * 0.12,
-                cameraBasePosition.y + cos(shakeClock * 1.31) * shakeStrength * 0.08,
-                cameraBasePosition.z + sin(shakeClock * 0.77) * shakeStrength * 0.1
-            )
-        } else {
-            cameraNode.position = cameraBasePosition
+        if shake > 0.01 {
+            shakePhase += Float(dt) * 52
+            shake *= max(0, 1 - Float(dt) * 5)
+            cameraNode.position.x += sin(shakePhase) * shake * 0.025
+            cameraNode.position.y += cos(shakePhase * 1.3) * shake * 0.018
         }
     }
 
-    private func triggerCrashEffects(strength: Float, at position: SIMD3<Float>, surface: SurfaceTag, time: TimeInterval) {
-        guard time - lastImpactTime > 0.12 else { return }
-        lastImpactTime = time
-        let p = SCNVector3(position.x, position.y, position.z)
-        dustEmitter.position = p
-        dustParticles.birthRate = CGFloat((graphicsQuality == .high ? 95 : 32) * strength)
-        dustGeneration += 1
-        let dustToken = dustGeneration
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
-            guard let self, self.dustGeneration == dustToken else { return }
-            self.dustParticles.birthRate = 0
-        }
-
-        if strength > 0.35 && surface == .steel {
-            sparkEmitter.position = p
-            sparkParticles.birthRate = CGFloat((graphicsQuality == .high ? 150 : 48) * strength)
-            sparkGeneration += 1
-            let sparkToken = sparkGeneration
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-                guard let self, self.sparkGeneration == sparkToken else { return }
-                self.sparkParticles.birthRate = 0
-            }
-        }
-
-        shakeStrength = max(shakeStrength, strength)
-        if time - lastHapticTime > 0.28 {
-            lastHapticTime = time
-            let intensity = CGFloat(min(max(strength, 0.15), 1))
-            DispatchQueue.main.async { [weak self] in
-                self?.haptic.impactOccurred(intensity: intensity)
-                self?.haptic.prepare()
-            }
-        }
-    }
-
-    private func lineGeometry(from a: SIMD3<Float>, to b: SIMD3<Float>, color: UIColor) -> SCNGeometry {
-        let source = SCNGeometrySource(vertices: [SCNVector3(a.x,a.y,a.z), SCNVector3(b.x,b.y,b.z)])
-        let element = SCNGeometryElement(indices: [0,1], primitiveType: .line)
+    private func lineGeometry(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ color: UIColor) -> SCNGeometry {
+        let source = SCNGeometrySource(vertices: [
+            SCNVector3(a.x, a.y, a.z), SCNVector3(b.x, b.y, b.z)
+        ])
+        let element = SCNGeometryElement(indices: [0, 1], primitiveType: .line)
         let geometry = SCNGeometry(sources: [source], elements: [element])
-        geometry.firstMaterial = material(color, roughness: 0.7)
+        geometry.firstMaterial = material(color, roughness: 0.8)
         return geometry
     }
 
-    func cycleCamera() {
-        alternateCamera.toggle()
-        cameraBasePosition = alternateCamera ? SCNVector3(0, 7, 0.2) : SCNVector3(5, 4.2, 7)
-        cameraNode.position = cameraBasePosition
-        cameraNode.look(at: SCNVector3(0, 0.8, 0))
-    }
-
-    func cycleVehicle() {
-        model = model == .bmwM3 ? .sportSedan : .bmwM3
-        physics = VehicleBuilder.make(model)
-        body.removeFromParentNode()
-        body.childNodes.forEach { $0.removeFromParentNode() }
-        wheelNodes.removeAll()
-        rimNodes.removeAll()
-        suspensionNodes.removeAll()
-        bumperNodes.removeAll()
-        doorPanels.removeAll()
-        bodyPanels.removeAll()
-        nodeMarkers.forEach { $0.removeFromParentNode() }
-        beamLines.forEach { $0.removeFromParentNode() }
-        nodeMarkers.removeAll()
-        beamLines.removeAll()
-        setupVehicle()
-        setupDebug()
-        resetEffects()
-        lastTime = 0
-    }
-
-    func reset() {
-        physics.reset()
+    func resetVehicle() {
+        solver.reset()
         throttle = 0
-        steering = 0
         brake = 0
-        lastTime = 0
-        body.position = .zero
-        bodyMesh.geometry = makeFlexbodyGeometry()
-        meshRefreshAccumulator = 0
-        for (group, panel) in bodyPanels {
-            let indices: [Int] = group == .hood ? Array(0...9) : [10,11,12,13,14,25,26,27,28,29,40,41,42,43,44,55,56,57,58,59]
-            let points = indices.map { physics.nodes[$0].position }
-            let center = points.reduce(SIMD3<Float>.zero, +) / Float(points.count)
-            panel.position = SCNVector3(center.x, group == .roof ? center.y + 0.50 : 1.48, center.z)
-            panel.isHidden = false
+        steering = 0
+        previousPeakImpact = 0
+        shake = 0
+        previousTime = 0
+        bodyNode.geometry = makeFlexbody()
+        bodyNode.geometry?.firstMaterial = bodyMaterial
+        dust.birthRate = 0
+        sparks.birthRate = 0
+        for (i, index) in wheelNodeIndices.enumerated() {
+            let p = solver.nodes[index].position
+            tireNodes[i].position = SCNVector3(p.x, p.y, p.z)
         }
-        for (group, node) in bumperNodes {
-            let centerIndex = group == .bumperFront ? 66 : 69
-            let p = physics.nodes[centerIndex].position
-            node.position = SCNVector3(p.x,p.y,p.z)
-            node.isHidden = false
+        for (i, marker) in nodeMarkers.enumerated() {
+            let p = solver.nodes[i].position
+            marker.position = SCNVector3(p.x, p.y, p.z)
         }
-        for (group, panel) in doorPanels {
-            let indices = group == .doorLeft ? Array(70...73) : Array(74...77)
-            let points = indices.map { physics.nodes[$0].position }
-            let center = points.reduce(SIMD3<Float>.zero, +) / Float(points.count)
-            panel.position = SCNVector3(center.x,center.y,center.z)
-            panel.isHidden = false
-        }
-        for (i, wheel) in wheelNodes.enumerated() where 60 + i < physics.nodes.count {
-            let p = physics.nodes[60 + i].position
-            wheel.position = SCNVector3(p.x,p.y,p.z)
-            wheel.isHidden = false
-            if i < rimNodes.count {
-                rimNodes[i].position = wheel.position
-                rimNodes[i].isHidden = false
-            }
-            if i < suspensionNodes.count { suspensionNodes[i].isHidden = false }
-        }
-        for (i, marker) in nodeMarkers.enumerated() where i < physics.nodes.count {
-            let p = physics.nodes[i].position
-            marker.position = SCNVector3(p.x,p.y,p.z)
-        }
-        resetEffects()
+        for line in beamNodes { line.geometry = nil }
     }
 
-    private func resetEffects() {
-        sparkParticles.birthRate = 0
-        dustParticles.birthRate = 0
-        wheelDustParticles.birthRate = 0
-        sparkGeneration += 1
-        dustGeneration += 1
-        shakeStrength = 0
-        cameraNode.position = cameraBasePosition
-    }
-
-    private func material(_ color: UIColor, roughness: CGFloat, metallic: CGFloat = 0) -> SCNMaterial {
-        let m = SCNMaterial()
-        m.lightingModel = .physicallyBased
-        m.diffuse.contents = color
-        m.roughness.contents = roughness
-        m.metalness.contents = metallic
-        return m
+    func cycleCamera() {
+        cameraMode = (cameraMode + 1) % 2
+        if cameraMode == 0 {
+            cameraNode.position = SCNVector3(5.8, 4.1, -7.2)
+            cameraNode.look(at: SCNVector3(0, 0.85, 0))
+        } else {
+            cameraNode.position = SCNVector3(0, 8.5, -0.1)
+            cameraNode.look(at: SCNVector3(0, 0, 0))
+        }
     }
 }
 
-final class SceneTicker: NSObject, SCNSceneRendererDelegate {
+final class HellcatSceneTicker: NSObject, SCNSceneRendererDelegate {
     private weak var scene: GameScene?
     init(scene: GameScene) { self.scene = scene }
     func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
-        scene?.update(deltaTime: time)
+        scene?.update(at: time)
     }
 }
