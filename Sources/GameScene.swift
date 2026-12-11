@@ -141,6 +141,7 @@ final class GameScene: SCNScene {
         rootNode.addChildNode(laneNode)
 
         setupGridMapCrashProps()
+        solver.setStaticCollisionBoxes(gridMapCollisionBoxes)
 
         for x: Float in [-3, 3] {
             let stripe = SCNBox(width: 0.035, height: 0.03, length: 100, chamferRadius: 0)
@@ -165,7 +166,25 @@ final class GameScene: SCNScene {
         return result
     }
 
-    /// GridMap-inspired visual props. They are not solver collision bodies yet.
+    /// Static AABBs paired with the visible GridMap props. Ramp collision is an
+    /// axis-aligned approximation; the visible ramp remains inclined.
+    private var gridMapCollisionBoxes: [(center: SIMD3<Float>, halfExtents: SIMD3<Float>)] {
+        var boxes: [(SIMD3<Float>, SIMD3<Float>)] = []
+        for z: Float in stride(from: -28, through: 28, by: 14) {
+            for side: Float in [-1, 1] {
+                boxes.append((SIMD3<Float>(side * 5.0, 0.41, z), SIMD3<Float>(0.21, 0.41, 2.6)))
+            }
+        }
+        for z: Float in [-17, 17] {
+            boxes.append((SIMD3<Float>(z < 0 ? -2.5 : 2.5, 0.6, z), SIMD3<Float>(0.9, 0.6, 0.9)))
+        }
+        for (x, z): (Float, Float) in [(-1.9, -8), (1.9, 10)] {
+            boxes.append((SIMD3<Float>(x, 0.22, z), SIMD3<Float>(1.2, 0.25, 1.8)))
+        }
+        return boxes.map { (center: $0.0, halfExtents: $0.1) }
+    }
+
+    /// GridMap visual props; their matching static boxes are registered with the solver.
     private func setupGridMapCrashProps() {
         let barrierMaterial = gridTextureMaterial("concrete_barrier-01_d",
             fallback: UIColor(white: 0.48, alpha: 1), roughness: 0.88)

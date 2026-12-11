@@ -69,6 +69,19 @@ final class HellcatBeamSolver {
     private var scratchVel: [SIMD3<Float>] = []
     private var scratchForce: [SIMD3<Float>] = []
 
+    private struct StaticCollisionBox {
+        var center: SIMD3<Float>
+        var halfExtents: SIMD3<Float>
+    }
+    private var staticCollisionBoxes: [StaticCollisionBox] = []
+
+    /// Replaces the static level collision set. Coordinates are world-space AABBs.
+    func setStaticCollisionBoxes(_ boxes: [(center: SIMD3<Float>, halfExtents: SIMD3<Float>)]) {
+        staticCollisionBoxes = boxes.map {
+            StaticCollisionBox(center: $0.center, halfExtents: simd_max($0.halfExtents, SIMD3<Float>(repeating: 0.01)))
+        }
+    }
+
     // Hellcat proportions in meters (Z forward = +Z, X right = +X, Y up = +Y).
     var gravity: SIMD3<Float> = SIMD3<Float>(0, -9.81, 0)
     var groundY: Float = 0
@@ -337,6 +350,7 @@ final class HellcatBeamSolver {
             solveBeams(subDt: subDt, frameMaxBentCm: &frameMaxBentCm)
             integrateNodes(subDt: subDt)
             solveGroundContacts(subDt: subDt)
+            solveStaticBoxContacts(subDt: subDt)
         }
 
         telemetry.maxBentCm = max(telemetry.maxBentCm, frameMaxBentCm)
@@ -463,6 +477,60 @@ final class HellcatBeamSolver {
                     let tangentialDecay = max(0, 1 - friction * subDt * 60)
                     nodes[index].velocity.x *= tangentialDecay
                     nodes[index].velocity.z *= tangentialDecay
+                }
+            }
+        }
+    }
+
+
+    /// Sphere-vs-static-AABB contacts for every soft-body node. Static props never
+    /// enter the beam graph, so chassis deformation and the existing substep solver remain intact.
+    private func solveStaticBoxContacts(subDt: Float) {
+        for box in staticCollisionBoxes {
+            let minimum = box.center - box.halfExtents
+            let maximum = box.center + box.halfExtents
+
+            for index in nodes.indices where nodes[index].invMass > 0 {
+                let position = nodes[index].position
+                let closest = simd_min(simd_max(position, minimum), maximum)
+                var separation = position - closest
+                var distance = simd_length(separation)
+                var normal: SIMD3<Float>
+
+                if distance > 0.00001 {
+                    guard distance < nodes[index].radius else { continue }
+                    normal = separation / distance
+                } else {
+                    // Center is inside the box: eject through the nearest face.
+                    let toFace = [
+                        position.x - minimum.x, maximum.x - position.x,
+                        position.y - minimum.y, maximum.y - position.y,
+                        position.z - minimum.z, maximum.z - position.z
+                    ]
+                    guard let face = toFace.indices.min(by: { toFace[$0] < toFace[$1] }) else { continue }
+                    switch face {
+                    case 0: normal = SIMD3<Float>(-1, 0, 0)
+                    case 1: normal = SIMD3<Float>(1, 0, 0)
+                    case 2: normal = SIMD3<Float>(0, -1, 0)
+                    case 3: normal = SIMD3<Float>(0, 1, 0)
+                    case 4: normal = SIMD3<Float>(0, 0, -1)
+                    default: normal = SIMD3<Float>(0, 0, 1)
+                    }
+                    distance = -toFace[face]
+                }
+
+                let penetration = nodes[index].radius - distance
+                guard penetration > 0 else { continue }
+                nodes[index].position += normal * penetration
+
+                let normalSpeed = simd_dot(nodes[index].velocity, normal)
+                if normalSpeed < 0 {
+                    let impactSpeed = -normalSpeed
+                    telemetry.peakImpactSpeed = max(telemetry.peakImpactSpeed, impactSpeed)
+                    let restitution: Float = nodes[index].material == .rubber ? 0.18 : 0.06
+                    nodes[index].velocity -= normal * ((1 + restitution) * normalSpeed)
+                    let tangent = nodes[index].velocity - normal * simd_dot(nodes[index].velocity, normal)
+                    nodes[index].velocity -= tangent * min(0.16, 2.4 * subDt)
                 }
             }
         }
