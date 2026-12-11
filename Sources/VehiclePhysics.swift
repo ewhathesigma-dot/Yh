@@ -100,6 +100,11 @@ final class VehiclePhysics {
                 if strain > beam.breakStrain {
                     beams[index].broken = true
                     brokenCount += 1
+                    let groupTotal = beams.filter { $0.group == beam.group }.count
+                    let groupBroken = beams.filter { $0.group == beam.group && $0.broken }.count
+                    if groupTotal > 0 && groupBroken * 2 >= groupTotal {
+                        detachedGroups.insert(beam.group)
+                    }
                 } else if strain > beam.yieldStrain {
                     let plasticStep = extension * 0.012
                     beams[index].restLength += plasticStep
