@@ -9,11 +9,8 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            SceneView(scene: scene, options: [.rendersContinuously, .autoenablesDefaultLighting])
+            SceneView(scene: scene, options: [.rendersContinuously, .autoenablesDefaultLighting], delegate: scene.ticker)
                 .ignoresSafeArea()
-                .onAppear {
-                    scene.isPaused = false
-                }
             VStack {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -28,7 +25,11 @@ struct ContentView: View {
                         scene.showNodes = showNodes
                     }.buttonStyle(.borderedProminent)
                     Button("CAM") { scene.cycleCamera() }.buttonStyle(.bordered)
-                    Button("RESET") { scene.reset() }.buttonStyle(.bordered)
+                    Button("RESET") {
+                        scene.reset()
+                        throttle = 0
+                        steering = 0
+                    }.buttonStyle(.bordered)
                 }
                 Spacer()
                 HStack(alignment: .bottom) {
@@ -39,7 +40,7 @@ struct ContentView: View {
                     }
                     Spacer()
                     VStack(spacing: 12) {
-                        Text("THROTTLE").font(.caption2.bold())
+                        Text("THROTTLE / REVERSE").font(.caption2.bold())
                         Slider(value: Binding(get: { Double(throttle) }, set: { throttle = Float($0); scene.throttle = throttle }), in: -1...1)
                             .frame(width: 180)
                     }

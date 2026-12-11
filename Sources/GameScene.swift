@@ -4,6 +4,7 @@ import simd
 
 final class GameScene: SCNScene {
     let physics = VehicleBuilder.makeSedan()
+    lazy var ticker = SceneTicker(scene: self)
     private let body = SCNNode()
     private let debugRoot = SCNNode()
     private var nodeMarkers: [SCNNode] = []
@@ -132,5 +133,13 @@ final class GameScene: SCNScene {
         m.roughness.contents = roughness
         m.metalness.contents = metallic
         return m
+    }
+}
+
+final class SceneTicker: NSObject, SCNSceneRendererDelegate {
+    private weak var scene: GameScene?
+    init(scene: GameScene) { self.scene = scene }
+    func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
+        scene?.update(deltaTime: time)
     }
 }
