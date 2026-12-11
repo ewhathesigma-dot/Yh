@@ -21,8 +21,10 @@ struct ContentView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("YH CRASH LAB").font(.system(size: 18, weight: .black, design: .rounded))
                             Text("\(vehicleTitle) • SIMD SOFT-BODY").font(.system(size: 10, weight: .bold, design: .monospaced))
-                            Text("BENT \(Int(scene.physics.bentCentimeters)) cm   BROKEN \(scene.physics.brokenCount)   IMPACT \(Int(scene.physics.impactEnergy))")
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+                                Text("BENT \(Int(scene.physics.bentCentimeters)) cm   BROKEN \(scene.physics.brokenCount)   IMPACT \(Int(scene.physics.impactEnergy))")
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                            }
                         }
                         Spacer(minLength: 8)
                         Button("CAR") {
