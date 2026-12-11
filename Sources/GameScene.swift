@@ -34,6 +34,8 @@ final class GameScene: SCNScene {
     private var cameraMode = 0
     private var quality: HellcatGraphicsQuality = .high
     private var lastSkinUpdate: TimeInterval = 0
+    private var interiorHandles = HellcatInteriorHandles()
+    private var interiorVisuals: HellcatInteriorVisuals?
 
     var throttle: Float = 0
     var brake: Float = 0
@@ -171,6 +173,10 @@ final class GameScene: SCNScene {
             vehicleRoot.addChildNode(hubNode)
         }
         rootNode.addChildNode(vehicleRoot)
+        interiorHandles = solver.attachHellcatInterior(at: .zero)
+        let interior = HellcatInteriorVisuals()
+        vehicleRoot.addChildNode(interior.rootNode)
+        interiorVisuals = interior
     }
 
     /// The outer eight nodes of each of the nine solver stations are the flexbody skin.
@@ -276,6 +282,7 @@ final class GameScene: SCNScene {
         let dt = previousTime == 0 ? 1.0 / 60.0 : min(max(time - previousTime, 0), 1.0 / 20.0)
         previousTime = time
         solver.step(deltaTime: dt, throttle: throttle, brake: brake, steering: steering)
+        interiorVisuals?.sync(with: solver, handles: interiorHandles, steeringInput: steering)
 
         let skinRate = quality == .high ? 1.0 / 60.0 : 1.0 / 30.0
         if time - lastSkinUpdate >= skinRate {
@@ -347,6 +354,11 @@ final class GameScene: SCNScene {
 
     func resetVehicle() {
         solver.reset()
+        interiorVisuals?.rootNode.removeFromParentNode()
+        interiorHandles = solver.attachHellcatInterior(at: .zero)
+        let interior = HellcatInteriorVisuals()
+        vehicleRoot.addChildNode(interior.rootNode)
+        interiorVisuals = interior
         throttle = 0
         brake = 0
         steering = 0
