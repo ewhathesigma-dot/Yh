@@ -340,7 +340,8 @@ final class HellcatBeamSolver {
         let clampedDt = Float(min(max(dt, 0), 1.0 / 20.0))
         guard clampedDt > 0, !nodes.isEmpty else { return }
 
-        let steps = max(8, subSteps)
+        // Keep the solver in its intended stable 16–24 substep range.
+        let steps = min(24, max(16, subSteps))
         let subDt = clampedDt / Float(steps)
         var frameMaxBentCm: Float = 0
 
@@ -416,7 +417,11 @@ final class HellcatBeamSolver {
             if strain >= beams[index].yieldStrain {
                 let minimum = beams[index].originalRestLength * (1 - beams[index].maxPlasticRatio)
                 let maximum = beams[index].originalRestLength * (1 + beams[index].maxPlasticRatio)
-                let updated = beams[index].restLength + stretch * beams[index].deformRate
+                // Plastic creep is time-based, not "per solver iteration".
+                // This makes deformation behave consistently at 30/60/120 FPS
+                // and prevents 20 substeps from applying the full creep 20 times.
+                let creep = 1 - exp(-beams[index].deformRate * 60 * subDt)
+                let updated = beams[index].restLength + stretch * creep
                 beams[index].restLength = min(maximum, max(minimum, updated))
             }
 
@@ -474,9 +479,13 @@ final class HellcatBeamSolver {
                     }
 
                     nodes[index].velocity.y = impactSpeed * restitution
-                    let tangentialDecay = max(0, 1 - friction * subDt * 60)
-                    nodes[index].velocity.x *= tangentialDecay
-                    nodes[index].velocity.z *= tangentialDecay
+                }
+
+                // Apply rolling/sliding friction for the full contact duration,
+                // including frames where the node is resting on the ground.
+                let tangentialDecay = exp(-friction * 60 * subDt)
+                nodes[index].velocity.x *= tangentialDecay
+                nodes[index].velocity.z *= tangentialDecay
                 }
             }
         }
