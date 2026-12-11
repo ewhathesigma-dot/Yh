@@ -349,13 +349,6 @@ final class GameScene: SCNScene {
         physics.step(frameDelta: dt, throttle: throttle, steering: steering, brake: brake)
 
         bodyMesh.geometry = makeFlexbodyGeometry()
-        for (group, panel) in bodyPanels {
-            let indices: [Int] = group == .hood ? Array(0...9) : [10,11,12,13,14,25,26,27,28,29,40,41,42,43,44,55,56,57,58,59]
-            let points = indices.map { physics.nodes[$0].position }
-            let center = points.reduce(SIMD3<Float>.zero, +) / Float(points.count)
-            panel.position = SCNVector3(center.x, group == .roof ? center.y + 0.50 : 1.48, center.z)
-            panel.isHidden = false
-        }
         for (group, node) in bumperNodes {
             let centerIndex = group == .bumperFront ? 66 : 69
             let p = physics.nodes[centerIndex].position
@@ -366,7 +359,7 @@ final class GameScene: SCNScene {
             let indices: [Int] = group == .hood ? Array(0...9) : [10,11,12,13,14,25,26,27,28,29,40,41,42,43,44,55,56,57,58,59]
             let points = indices.map { physics.nodes[$0].position }
             let center = points.reduce(SIMD3<Float>.zero, +) / Float(points.count)
-            panel.position = SCNVector3(center.x, center.y + (group == .roof ? 0.50 : 0.04), center.z)
+            panel.position = SCNVector3(center.x, group == .roof ? center.y + 0.50 : 1.48, center.z)
             panel.isHidden = physics.detachedGroups.contains(group)
         }
         for (group, panel) in doorPanels {
