@@ -18,6 +18,9 @@ final class GameScene: SCNScene {
     private var wheelNodes: [SCNNode] = []
     private var rimNodes: [SCNNode] = []
     private var bumperNodes: [PartGroup: SCNNode] = [:]
+    private var doorPanels: [PartGroup: SCNNode] = [:]
+    private let wheelGroups: [PartGroup] = [.wheelFL, .wheelFR, .wheelRL, .wheelRR]
+    private var bumperNodes: [PartGroup: SCNNode] = [:]
     private var lastTime: TimeInterval = 0
     private var lastImpactTime: TimeInterval = 0
     private var lastHapticTime: TimeInterval = 0
