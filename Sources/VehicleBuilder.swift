@@ -30,9 +30,10 @@ enum VehicleBuilder {
             nodes.append(PhysicsNode(position: p, inverseMass: 1.0 / 18.0, surface: wheel ? .rubber : .steel, group: group, isWheelContact: wheel))
             return i
         }
-        func addBeam(_ a: Int, _ b: Int, _ group: PartGroup = .chassis, stiffness: Float = 42000) {
+        func addBeam(_ a: Int, _ b: Int, _ group: PartGroup? = nil, stiffness: Float = 42000) {
             let length = simd_length(nodes[b].position - nodes[a].position)
-            beams.append(PhysicsBeam(a: a, b: b, restLength: length, stiffness: stiffness, damping: 190, yieldStrain: 0.075, breakStrain: 0.30, group: group))
+            let inferredGroup = nodes[a].group == nodes[b].group ? nodes[a].group : .chassis
+            beams.append(PhysicsBeam(a: a, b: b, restLength: length, stiffness: stiffness, damping: 190, yieldStrain: 0.075, breakStrain: 0.30, group: group ?? inferredGroup))
         }
 
         // A cross-braced 5 x 3 x 4 body lattice. First 60 nodes form the flexbody surface.
@@ -85,6 +86,30 @@ enum VehicleBuilder {
             for x in 0..<5 { addBeam(grid[gridIndex(x,0,z)], center, group, stiffness: 22000) }
             addBeam(left, center, group, stiffness: 22000)
             addBeam(center, right, group, stiffness: 22000)
+        }
+
+        // Separate door substructures: their own nodes and attachment beams let them break away.
+        for (group, side) in [(PartGroup.doorLeft, -1.0 as Float), (.doorRight, 1.0)] {
+            let x = side * (halfWidth + 0.035)
+            let doorPoints = [
+                SIMD3<Float>(x, 0.62, -0.38 * lengthScale),
+                SIMD3<Float>(x, 1.18, -0.38 * lengthScale),
+                SIMD3<Float>(x, 0.62, 0.58 * lengthScale),
+                SIMD3<Float>(x, 1.18, 0.58 * lengthScale)
+            ]
+            let ids = doorPoints.map { addNode($0, group: group) }
+            addBeam(ids[0], ids[1], group, stiffness: 18000)
+            addBeam(ids[1], ids[3], group, stiffness: 18000)
+            addBeam(ids[3], ids[2], group, stiffness: 18000)
+            addBeam(ids[2], ids[0], group, stiffness: 18000)
+            addBeam(ids[0], ids[3], group, stiffness: 15000)
+            for (id, point) in zip(ids, doorPoints) {
+                if let anchor = nodes.indices.filter({ nodes[$0].group == .chassis }).min(by: {
+                    simd_distance(nodes[$0].position, point) < simd_distance(nodes[$1].position, point)
+                }) {
+                    addBeam(id, anchor, group, stiffness: 18500)
+                }
+            }
         }
         return VehiclePhysics(nodes: nodes, beams: beams)
     }
