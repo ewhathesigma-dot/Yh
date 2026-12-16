@@ -29,7 +29,6 @@ final class GameScene: SCNScene {
     private let sparks = SCNParticleSystem()
     private let haptics = UIImpactFeedbackGenerator(style: .heavy)
     private var previousTime: TimeInterval = 0
-    private var previousPeakImpact: Float = 0
     private var lastFXTime: TimeInterval = 0
     private var shake: Float = 0
     private var shakePhase: Float = 0
@@ -406,21 +405,20 @@ final class GameScene: SCNScene {
         }
         debugRoot.isHidden = !showNodes
 
-        let peak = solver.telemetry.peakImpactSpeed
-        if peak > previousPeakImpact + 0.7 && time - lastFXTime > 0.18 {
-            previousPeakImpact = peak
+        let impact = solver.impactPulse
+        if impact > 2.2 && time - lastFXTime > 0.18 {
             lastFXTime = time
             let p = solver.nodes.reduce(SIMD3<Float>.zero) { $0 + $1.position } / Float(max(1, solver.nodes.count))
             dustEmitter.position = SCNVector3(p.x, p.y, p.z)
             dust.birthRate = quality == .high ? 80 : 28
             sparksEmitter.position = SCNVector3(p.x, p.y, p.z)
             sparks.birthRate = quality == .high ? 75 : 24
-            shake = min(1, peak / 12)
+            shake = min(1, impact / 12)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) { [weak self] in
                 self?.dust.birthRate = 0
                 self?.sparks.birthRate = 0
             }
-            haptics.impactOccurred(intensity: CGFloat(min(max(peak / 15, 0.15), 1)))
+            haptics.impactOccurred(intensity: CGFloat(min(max(impact / 15, 0.15), 1)))
             haptics.prepare()
         }
 
@@ -475,7 +473,6 @@ final class GameScene: SCNScene {
         throttle = 0
         brake = 0
         steering = 0
-        previousPeakImpact = 0
         shake = 0
         previousTime = 0
         bodyNode.geometry = makeFlexbody()
