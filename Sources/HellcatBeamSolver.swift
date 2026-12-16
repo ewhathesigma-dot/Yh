@@ -460,36 +460,34 @@ final class HellcatBeamSolver {
             let bottom = nodes[index].position.y - nodes[index].radius
             if bottom < groundY {
                 nodes[index].position.y += groundY - bottom
+                let restitution: Float
+                let friction: Float
+                switch nodes[index].material {
+                case .rubber:
+                    restitution = 0.25
+                    friction = nodes[index].isWheel ? 0.85 : 0.65
+                case .metal:
+                    restitution = 0.08
+                    friction = 0.45
+                case .glass:
+                    restitution = 0.12
+                    friction = 0.30
+                }
+
                 if nodes[index].velocity.y < 0 {
                     let impactSpeed = -nodes[index].velocity.y
                     telemetry.peakImpactSpeed = max(telemetry.peakImpactSpeed, impactSpeed)
-
-                    let restitution: Float
-                    let friction: Float
-                    switch nodes[index].material {
-                    case .rubber:
-                        restitution = 0.25
-                        friction = nodes[index].isWheel ? 0.85 : 0.65
-                    case .metal:
-                        restitution = 0.08
-                        friction = 0.45
-                    case .glass:
-                        restitution = 0.12
-                        friction = 0.30
-                    }
-
                     nodes[index].velocity.y = impactSpeed * restitution
                 }
 
-                // Apply rolling/sliding friction for the full contact duration,
-                // including frames where the node is resting on the ground.
+                // Apply rolling/sliding friction throughout contact, even while resting.
                 let tangentialDecay = exp(-friction * 60 * subDt)
                 nodes[index].velocity.x *= tangentialDecay
                 nodes[index].velocity.z *= tangentialDecay
-                }
             }
         }
     }
+
 
 
     /// Sphere-vs-static-AABB contacts for every soft-body node. Static props never
