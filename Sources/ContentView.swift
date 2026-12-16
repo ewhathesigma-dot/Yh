@@ -46,7 +46,7 @@ struct ContentView: View {
                             Text("HELLCAT CRASH LAB")
                                 .font(.system(size: 17, weight: .black, design: .rounded))
                             TimelineView(.periodic(from: .now, by: 0.1)) { _ in
-                                Text("BENT \\(Int(scene.solver.telemetry.maxBentCm)) cm   BROKEN \\(scene.solver.telemetry.brokenCount)   PEAK \\(scene.solver.telemetry.peakImpactSpeed, specifier: "%.1f") m/s")
+                                Text("BENT \(Int(scene.solver.telemetry.maxBentCm)) cm   BROKEN \(scene.solver.telemetry.brokenCount)   PEAK \(scene.solver.telemetry.peakImpactSpeed, specifier: "%.1f") m/s")
                                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                             }
                         }
