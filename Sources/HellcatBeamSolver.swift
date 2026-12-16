@@ -96,6 +96,7 @@ final class HellcatBeamSolver {
     func reset(at spawnOrigin: SIMD3<Float> = SIMD3<Float>(0, 0.38, 0), headingYaw: Float = 0) {
         buildHellcat(at: spawnOrigin, headingYaw: headingYaw)
         telemetry = CrashTelemetry()
+        impactPulse = 0
     }
 
     /// Builds a cross-braced Hellcat lattice with 8-node perimeter stations,
