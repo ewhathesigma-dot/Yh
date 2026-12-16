@@ -63,6 +63,8 @@ final class HellcatBeamSolver {
     private(set) var nodes: [SimNode] = []
     private(set) var beams: [SimBeam] = []
     private(set) var telemetry = CrashTelemetry()
+    /// Highest contact speed during the current rendered frame; separate from lifetime peak telemetry.
+    private(set) var impactPulse: Float = 0
 
     // Flat SIMD scratch buffers reserved for future optimized solver passes.
     private var scratchPos: [SIMD3<Float>] = []
@@ -337,6 +339,7 @@ final class HellcatBeamSolver {
     // MARK: - Fixed Sub-Stepped Physics Tick
 
     func step(deltaTime dt: TimeInterval, throttle: Float = 0, brake: Float = 0, steering: Float = 0) {
+        impactPulse = 0
         let clampedDt = Float(min(max(dt, 0), 1.0 / 20.0))
         guard clampedDt > 0, !nodes.isEmpty else { return }
 
@@ -477,6 +480,7 @@ final class HellcatBeamSolver {
                 if nodes[index].velocity.y < 0 {
                     let impactSpeed = -nodes[index].velocity.y
                     telemetry.peakImpactSpeed = max(telemetry.peakImpactSpeed, impactSpeed)
+                    impactPulse = max(impactPulse, impactSpeed)
                     nodes[index].velocity.y = impactSpeed * restitution
                 }
 
@@ -534,6 +538,7 @@ final class HellcatBeamSolver {
                 if normalSpeed < 0 {
                     let impactSpeed = -normalSpeed
                     telemetry.peakImpactSpeed = max(telemetry.peakImpactSpeed, impactSpeed)
+                    impactPulse = max(impactPulse, impactSpeed)
                     let restitution: Float = nodes[index].material == .rubber ? 0.18 : 0.06
                     nodes[index].velocity -= normal * ((1 + restitution) * normalSpeed)
                     let tangent = nodes[index].velocity - normal * simd_dot(nodes[index].velocity, normal)
