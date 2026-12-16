@@ -18,6 +18,8 @@ final class GameScene: SCNScene {
     private let ambient = SCNLight()
     private var bodyMaterial = SCNMaterial()
     private var tireNodes: [SCNNode] = []
+    private var wheelHubNodes: [SCNNode] = []
+    private var cameraBaseOffset = SIMD3<Float>(5.8, 3.25, -7.2)
     private var wheelNodeIndices = [82, 92, 102, 112]
     private var nodeMarkers: [SCNNode] = []
     private var beamNodes: [SCNNode] = []
@@ -248,7 +250,7 @@ final class GameScene: SCNScene {
             let tire = SCNTorus(ringRadius: 0.285, pipeRadius: 0.105)
             tire.firstMaterial = rubber
             let wheel = SCNNode(geometry: tire)
-            wheel.eulerAngles.y = .pi / 2
+            wheel.eulerAngles.z = .pi / 2
             let p = solver.nodes[wheelNodeIndices[index]].position
             wheel.position = SCNVector3(p.x, p.y, p.z)
             vehicleRoot.addChildNode(wheel)
@@ -260,6 +262,7 @@ final class GameScene: SCNScene {
             hubNode.eulerAngles.z = .pi / 2
             hubNode.position = wheel.position
             vehicleRoot.addChildNode(hubNode)
+            wheelHubNodes.append(hubNode)
         }
         rootNode.addChildNode(vehicleRoot)
         interiorHandles = solver.attachHellcatInterior(at: .zero)
@@ -381,10 +384,7 @@ final class GameScene: SCNScene {
             lastSkinUpdate = time
         }
 
-        for index in 0..<min(tireNodes.count, wheelNodeIndices.count) {
-            let p = solver.nodes[wheelNodeIndices[index]].position
-            tireNodes[index].position = SCNVector3(p.x, p.y, p.z)
-        }
+        syncWheelVisuals()
 
         if showNodes {
             for i in nodeMarkers.indices {
@@ -424,11 +424,31 @@ final class GameScene: SCNScene {
             haptics.prepare()
         }
 
+        let target = vehicleFocusPoint()
         if shake > 0.01 {
             shakePhase += Float(dt) * 52
             shake *= max(0, 1 - Float(dt) * 5)
-            cameraNode.position.x += sin(shakePhase) * shake * 0.025
-            cameraNode.position.y += cos(shakePhase * 1.3) * shake * 0.018
+        }
+        let shakeOffset = SIMD3<Float>(sin(shakePhase) * shake * 0.025,
+                                       cos(shakePhase * 1.3) * shake * 0.018, 0)
+        cameraNode.simdPosition = target + cameraBaseOffset + shakeOffset
+        cameraNode.look(at: SCNVector3(target.x, target.y + 0.55, target.z))
+    }
+
+    private func vehicleFocusPoint() -> SIMD3<Float> {
+        let count = min(81, solver.nodes.count)
+        guard count > 0 else { return SIMD3<Float>(0, 0.85, 0) }
+        var center = SIMD3<Float>.zero
+        for index in 0..<count { center += solver.nodes[index].position }
+        return center / Float(count)
+    }
+
+    private func syncWheelVisuals() {
+        for index in 0..<min(tireNodes.count, wheelNodeIndices.count) {
+            let p = solver.nodes[wheelNodeIndices[index]].position
+            let position = SCNVector3(p.x, p.y, p.z)
+            tireNodes[index].position = position
+            if index < wheelHubNodes.count { wheelHubNodes[index].position = position }
         }
     }
 
@@ -462,10 +482,7 @@ final class GameScene: SCNScene {
         bodyNode.geometry?.firstMaterial = bodyMaterial
         dust.birthRate = 0
         sparks.birthRate = 0
-        for (i, index) in wheelNodeIndices.enumerated() {
-            let p = solver.nodes[index].position
-            tireNodes[i].position = SCNVector3(p.x, p.y, p.z)
-        }
+        syncWheelVisuals()
         for (i, marker) in nodeMarkers.enumerated() {
             let p = solver.nodes[i].position
             marker.position = SCNVector3(p.x, p.y, p.z)
@@ -476,11 +493,9 @@ final class GameScene: SCNScene {
     func cycleCamera() {
         cameraMode = (cameraMode + 1) % 2
         if cameraMode == 0 {
-            cameraNode.position = SCNVector3(5.8, 4.1, -7.2)
-            cameraNode.look(at: SCNVector3(0, 0.85, 0))
+            cameraBaseOffset = SIMD3<Float>(5.8, 3.25, -7.2)
         } else {
-            cameraNode.position = SCNVector3(0, 8.5, -0.1)
-            cameraNode.look(at: SCNVector3(0, 0, 0))
+            cameraBaseOffset = SIMD3<Float>(0, 7.65, -0.1)
         }
     }
 }
