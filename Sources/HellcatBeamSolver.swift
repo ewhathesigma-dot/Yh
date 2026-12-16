@@ -573,4 +573,3 @@ final class HellcatBeamSolver {
             breakGroup: "interior", kind: .structural
         ))
     }
-}
